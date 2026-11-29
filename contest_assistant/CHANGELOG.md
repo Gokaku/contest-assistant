@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.2 – second security review
+
+**Install the auto-fill script again from Setup after updating** (new signing key).
+
+- Separate signing key for the auto-fill marker. It never leaves the script, so someone listening on your Wi-Fi who catches an entry report still can't create markers.
+- A "you won" mail only marks a ticket as won if your mail provider confirmed the sender (DKIM, SPF or DMARC) and it comes from the giveaway's own domain. Unconfirmed mails are still shown, with a clear warning.
+- Strict Content Security Policy: the page only runs its own script file, so injected code can't run.
+- Changes need a header only the add-on's own page sends (protection against cross-site requests).
+- Giveaway sites no longer see your Home Assistant address (no referrer).
+- The userscript download can't be loaded as a script by other websites.
+- Connections to giveaway sites are pinned to the checked address (protection against DNS rebinding) and ignore proxy/.netrc settings.
+- Fields covered by another element or clipped with CSS are treated as hidden. The birth date, like the phone number, only goes into required fields.
+- IMAP folder names with quotes or line breaks are skipped; push notifications can't carry HTML.
+- Panel is admin-only. Test switches are ignored inside Home Assistant.
+- Updated and pinned all libraries (Flask 3.1.3, Requests 2.34.2 and their dependencies); the previous versions had known vulnerabilities.
+
 ## 1.3.1 – security review
 
 - The auto-fill marker is now signed with your secret key. Before, any website could link to itself with a made-up marker and get your details filled in. Install the script again from Setup after updating.

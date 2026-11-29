@@ -28,6 +28,8 @@ app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
 
 # Only the HA ingress proxy may connect (your address data is in the bookmarklet).
 ALLOWED = {"172.30.32.2", "127.0.0.1"}
+# test switches only work outside Home Assistant (no Supervisor token)
+TESTING = not os.environ.get("SUPERVISOR_TOKEN")
 STATUSES = {"new", "entered", "ignored", "won", "expired", "filtered"}
 RESULTS = {"open", "win reported", "not won", "no message"}
 JOBS = ("search", "recheck", "mail")
@@ -37,8 +39,25 @@ LOCKS = {k: threading.Lock() for k in JOBS}
 
 @app.before_request
 def guard():
-    if os.environ.get("ALLOW_ALL") != "1" and request.remote_addr not in ALLOWED:
+    if not (TESTING and os.environ.get("ALLOW_ALL") == "1") and request.remote_addr not in ALLOWED:
         abort(403)
+    # changes must come from our own page: a custom header can't be set by another website (CSRF)
+    if request.method not in ("GET", "HEAD") and request.headers.get("X-Contest-Assistant") != "1":
+        abort(403)
+
+
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"          # giveaway sites never see your HA address
+    resp.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    resp.headers.setdefault("Cache-Control", "no-store")
+    return resp
 
 
 def body():
@@ -96,8 +115,9 @@ def scheduler():
 
 def sign(msg):
     """Signature for the auto-fill marker. Only the add-on and your installed script know the key,
-    so a website can't create a marker that makes the script fill in your details."""
-    mac = hmac.new(store.report_token().encode(), msg.encode(), hashlib.sha256).digest()[:12]
+    so a website can't create a marker that makes the script fill in your details. The key is separate
+    from the report key, which travels over your home network."""
+    mac = hmac.new(store.sign_key().encode(), msg.encode(), hashlib.sha256).digest()[:12]
     return base64.urlsafe_b64encode(mac).decode().rstrip("=")
 
 
@@ -117,6 +137,11 @@ def with_open(rows):
 @app.get("/")
 def index():
     return send_from_directory(os.path.join(HERE, "static"), "index.html")
+
+
+@app.get("/app.js")
+def app_js():
+    return send_from_directory(os.path.join(HERE, "static"), "app.js")
 
 
 @app.get("/fonts/<path:name>")
@@ -210,6 +235,13 @@ def list_mails():
 REPORT_PORT = int(os.environ.get("REPORT_PORT", 8098))
 report_app = Flask("report", static_folder=None)
 report_app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+
+
+@report_app.after_request
+def report_headers(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 _hits = collections.defaultdict(collections.deque)
 
 
@@ -374,13 +406,16 @@ def get_userscript():
         port = 0
     if not userscript.valid_host(host) or not 0 < port < 65536:
         return jsonify({"error": "Enter your Home Assistant address, e.g. 192.168.1.20 or homeassistant.local"}), 400
-    code = userscript.build(config.options(), f"http://{host}:{port}/report", store.report_token(), host.strip("[]"))
-    return code, 200, {"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store"}
+    code = userscript.build(config.options(), f"http://{host}:{port}/report", store.report_token(), host.strip("[]"),
+                            sign_key=store.sign_key())
+    # text/plain + nosniff: another website can't load this as a <script> to get at your details or keys
+    return code, 200, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"}
 
 
 @app.post("/api/userscript/reset-key")
 def reset_key():
     store.report_token(reset=True)
+    store.sign_key(reset=True)
     return jsonify({"ok": True})
 
 

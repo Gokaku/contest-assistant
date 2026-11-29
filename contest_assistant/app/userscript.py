@@ -22,7 +22,7 @@ import re
 
 from fill_js import BAR_FN, FILL_FN, profile_json
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$|^\[[0-9A-Fa-f:]+\]$")
 
 TEMPLATE = r"""// ==UserScript==
@@ -45,7 +45,8 @@ TEMPLATE = r"""// ==UserScript==
 'use strict';
 var P=__PROFILE__;
 var REPORT=__REPORT__;
-var TOKEN=__TOKEN__;
+var TOKEN=__TOKEN__;        // sent with reports
+var SIGN_KEY=__SIGN_KEY__;  // checks the marker, never leaves this script
 var HTTPS_ONLY=__HTTPS_ONLY__;
 var MAX_AGE=2*60*60*1000;      // a tab stays linked to its giveaway for 2 hours
 var RETRY=5*60*1000;           // retry sending queued reports at most every 5 minutes
@@ -68,7 +69,7 @@ function readMarker(){
 function verify(mk,cb){
   if(!SUBTLE){cb(false);return;}
   var enc=new TE();
-  SUBTLE.importKey('raw',enc.encode(TOKEN),{name:'HMAC',hash:'SHA-256'},false,['sign'])
+  SUBTLE.importKey('raw',enc.encode(SIGN_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign'])
     .then(function(k){return SUBTLE.sign('HMAC',k,enc.encode(mk.id+'~'+mk.dom));})
     .then(function(buf){
       var b=new Uint8Array(buf),s='';for(var i=0;i<12;i++)s+=String.fromCharCode(b[i]);
@@ -161,7 +162,7 @@ def valid_host(host):
     return bool(host) and bool(HOST_RE.match(host))
 
 
-def build(cfg, report_url, token, connect_host, https_only=True):
+def build(cfg, report_url, token, connect_host, https_only=True, sign_key=None):
     """report_url like http://192.168.1.5:8098/report; connect_host is the bare host for @connect."""
     if not valid_host(connect_host):
         raise ValueError("invalid host")
@@ -170,6 +171,7 @@ def build(cfg, report_url, token, connect_host, https_only=True):
             .replace("__CONNECT__", connect_host)
             .replace("__REPORT__", json.dumps(report_url))
             .replace("__TOKEN__", json.dumps(token))
+            .replace("__SIGN_KEY__", json.dumps(sign_key or token))
             .replace("__HTTPS_ONLY__", "true" if https_only else "false")
             .replace("__FILL_FN__", FILL_FN)
             .replace("__BAR_FN__", BAR_FN)

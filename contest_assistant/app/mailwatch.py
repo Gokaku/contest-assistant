@@ -165,11 +165,29 @@ def match_giveaway(sender_addr, subject, text, links, statuses=("entered", "won"
     return None
 
 
+AUTH_PASS = re.compile(r"\b(dkim|spf|dmarc)=pass\b[^;]*?(?:header\.d|header\.i|header\.from|smtp\.mailfrom)=@?"
+                       r"(?:[^@\s;]*@)?([a-z0-9.-]+)", re.I)
+
+
+def sender_verified(msg, addr):
+    """True if your mail provider confirmed (DKIM, SPF or DMARC pass) that the mail really comes from the
+    sender's domain. Only the topmost Authentication-Results header counts: your provider adds it on
+    arrival, while headers further down could have been written by the sender."""
+    headers = msg.get_all("Authentication-Results") or []
+    if not headers or "@" not in (addr or ""):
+        return False
+    dom = base_domain(addr.rsplit("@", 1)[1])
+    return any(base_domain(d) == dom for _, d in AUTH_PASS.findall(str(headers[0])))
+
+
 def handle(key, msg):
     name, addr = parseaddr(_dh(msg.get("From")))
     subject = _dh(msg.get("Subject"))
     text, links = body_text(msg)
     kind, flags, gw = classify(addr or "", subject, text, links)
+    verified = sender_verified(msg, addr)
+    if kind == "win" and not verified:
+        flags.append("Sender not verified by your mail provider")
     snippet = re.sub(r"\s+", " ", text)[:300] if kind != "other" else ""
     store.x(
         "INSERT OR IGNORE INTO mails(uid,sender,subject,date,kind,flags,giveaway_id,snippet,seen_at) "
@@ -177,7 +195,11 @@ def handle(key, msg):
         (key, f"{name} <{addr}>" if name else addr, subject, msg.get("Date"), kind,
          json.dumps(flags, ensure_ascii=False), gw["id"] if gw else None, snippet, time.time()),
     )
-    if gw and kind == "win":
+    # only a verified mail from the giveaway's own domain may mark a ticket as won – anyone can write
+    # "you won" and link to a real giveaway, and the add-on must not lend such a mail credibility
+    win_ok = gw and kind == "win" and verified and \
+        base_domain(addr.rsplit("@", 1)[-1]) == base_domain(gw.get("domain"))
+    if win_ok:
         store.x("UPDATE giveaways SET status='won', result='win reported', result_at=? WHERE id=?",
                 (time.time(), gw["id"]))
     elif gw and kind in ("confirmation", "entry"):
@@ -186,7 +208,12 @@ def handle(key, msg):
     elif gw and kind == "lost":
         store.x("UPDATE giveaways SET result='not won', result_at=? WHERE id=? AND result='open'",
                 (time.time(), gw["id"]))
-    match = f"\nGiveaway: {gw['title']}" if gw else "\n(Not matched to any of your giveaways – check carefully!)"
+    if win_ok:
+        match = f"\nGiveaway: {gw['title']} (sender verified)"
+    elif gw:
+        match = f"\nMentions: {gw['title']} – sender NOT verified, check carefully before you reply!"
+    else:
+        match = "\n(Not matched to any of your giveaways – check carefully!)"
     if kind == "win":
         notify.send("🎉 Possible win!", f"{subject}\nFrom: {addr}{match}", tag="win")
     elif kind == "suspicious":
@@ -197,6 +224,7 @@ def handle(key, msg):
                     "otherwise your entry often doesn't count.", tag="confirmation")
 
 
+SAFE_FOLDER = re.compile(r'^[^"\\\r\n\x00]{1,200}$')   # no quotes, backslashes or line breaks
 LIST_RE = re.compile(r'\((?P<flags>[^)]*)\)\s+(?P<delim>"[^"]*"|NIL)\s+(?P<name>.+)$')
 SPAM_NAME = re.compile(r"spam|junk|unerw(ü|ue)nscht|bulk", re.I)
 
@@ -281,6 +309,9 @@ def run(cfg):
         raise RuntimeError(friendly_error(e)) from e
     try:
         for folder in folders_to_check(M, cfg):
+            if not SAFE_FOLDER.match(folder):
+                log.warning("Skipping folder with unusual name: %r", folder)
+                continue
             typ, _ = M.select(f'"{folder}"', readonly=True)
             if typ != "OK":
                 log.warning("Folder %s not found", folder)

@@ -11,6 +11,10 @@
   <div style="display:none"><input name="street_hidden" placeholder="Straße"></div>
   <input name="city_tiny" placeholder="Ort" style="width:1px;height:1px;border:0;padding:0">
   <input name="zip_transparent" placeholder="PLZ" style="opacity:0">
+  <input name="street_clipped" placeholder="Straße" style="clip-path:inset(50%)">
+  <span style="position:relative;display:inline-block"><input name="city_covered" placeholder="Stadt">
+    <span style="position:absolute;inset:0;background:#fff"></span></span>
+  <input name="birthday_optional" placeholder="Geburtsdatum (optional)">
   <label><input type="checkbox" name="tb"> Teilnahmebedingungen akzeptiert</label>
   <button type="submit">Jetzt teilnehmen</button>
 </form><p id="done"></p>

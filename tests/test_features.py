@@ -114,7 +114,10 @@ def test_brand_match_through_agency(m):
     msg.set_content("Herzlichen Glückwunsch, Sie haben die Kaffeemaschine gewonnen.")
     m.mailwatch.handle("brand1", msg)
     g = m.store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
-    assert g["status"] == "won" and g["result"] == "win reported"
+    # matched by brand, but sent by an agency domain without verification: shown, never auto-marked as won
+    assert g["status"] == "entered"
+    assert m.store.q("SELECT giveaway_id FROM mails WHERE uid='brand1'", one=True)["giveaway_id"] == gid
+    assert "NOT verified" in m.sent[-1][1]
 
 
 def test_ending_soon_reminds_once(m):

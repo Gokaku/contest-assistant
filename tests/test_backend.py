@@ -94,6 +94,8 @@ def test_win_mail_sets_status(mods):
     gid = store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,entered_at,found_at) "
                   "VALUES('https://www.musterfirma.de/gs','https://www.musterfirma.de/gs','E-Bike','www.musterfirma.de',"
                   "'entered',90,1,1)")
-    mailwatch.handle("u1", mk("Musterfirma <gewinnspiel@musterfirma.de>", "Sie haben gewonnen!", "Glückwunsch, Sie haben gewonnen."))
+    msg = mk("Musterfirma <gewinnspiel@musterfirma.de>", "Sie haben gewonnen!", "Glückwunsch, Sie haben gewonnen.")
+    msg["Authentication-Results"] = "mx.gmx.net; dkim=pass header.d=musterfirma.de"
+    mailwatch.handle("u1", msg)
     g = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
     assert g["status"] == "won" and g["result"] == "win reported"

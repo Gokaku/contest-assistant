@@ -50,7 +50,9 @@ Daily giveaways (and Advent calendars) show up under **Enter again today** each 
 
 - The add-on never fetches addresses in your home network, and only follows http/https links.
 - The mail server's certificate is checked before your password is sent.
-- The page loads nothing from other servers (the font is bundled).
+- The page loads nothing from other servers (the font is bundled), and giveaway sites don't see your Home Assistant address.
+- A win mail only counts as a win if your mail provider confirmed the sender. Everything else is shown with a warning.
+- Only Home Assistant admins can open the add-on.
 
 - The page is only reachable through Home Assistant.
 - Your inbox is read-only: nothing is marked as read, moved or deleted.

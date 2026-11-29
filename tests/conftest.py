@@ -12,6 +12,21 @@ import pytest
 
 # the test sites run on 127.0.0.1, which the add-on blocks in real use (see net.py)
 os.environ["ALLOW_PRIVATE_FETCH"] = "1"
+os.environ.pop("SUPERVISOR_TOKEN", None)
+
+# the add-on only accepts changes that carry its own header (CSRF protection) – tests act like the UI
+import requests as _rq  # noqa: E402
+
+_orig_post = _rq.post
+
+
+def _post(url, *a, **k):
+    h = dict(k.pop("headers", None) or {})
+    h.setdefault("X-Contest-Assistant", "1")
+    return _orig_post(url, *a, headers=h, **k)
+
+
+_rq.post = _post
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "contest_assistant" / "app"

@@ -4,7 +4,8 @@ Safety rules (enforced here, so both entry points get them):
 - only visible, enabled, empty fields are filled – hidden or off-screen inputs are a classic
   trick to harvest autofill data and are always skipped
 - passwords, files, checkboxes and radios are never touched (ticking the terms is your consent)
-- the phone number is only filled into fields that are marked as required
+- fields covered by another element, or clipped away with CSS, count as hidden too
+- the phone number and birth date are only filled into fields that are marked as required
 - values are set with the native setter, no HTML is ever inserted into the page
 """
 import json
@@ -39,7 +40,15 @@ function visible(el){
  for(var e=el;e&&e.nodeType===1;e=e.parentElement){
   var cs=getComputedStyle(e);
   if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity)<0.1)return false;
+  if(cs.clipPath&&cs.clipPath!=='none')return false;
+  if(cs.clip&&cs.clip!=='auto')return false;
   if(e!==el&&(cs.overflow==='hidden'||cs.overflow==='clip')){var pr=e.getBoundingClientRect();if(pr.width<8||pr.height<8)return false;}
+ }
+ // covered by something else? (checked where the field is on screen)
+ var cx=r.left+r.width/2,cy=r.top+r.height/2;
+ if(cx>=0&&cy>=0&&cx<innerWidth&&cy<innerHeight){
+  var top=document.elementFromPoint(cx,cy);
+  if(top&&top!==el&&!el.contains(top)&&!(top.tagName==='LABEL'&&(top.control===el||top.contains(el))))return false;
  }
  return true;}
 function required(el,lab){return el.required||el.getAttribute('aria-required')==='true'||/\*|pflicht|required/.test(lab||'');}
@@ -65,7 +74,7 @@ doc.querySelectorAll('input,select,textarea').forEach(function(el){
  var key=norm([el.name,el.id,el.placeholder,el.getAttribute('autocomplete'),el.getAttribute('aria-label'),lab].join(' '));
  if(t==='email'){var e=val('email');if(e)setV(el,e);return;}
  for(var i=0;i<R.length;i++){if(R[i][1].test(key)){var k=R[i][0];
-  if(k==='phone'&&!required(el,lab))return;
+  if((k==='phone'||k==='birth_date')&&!required(el,lab))return;
   var v=val(k,el);if(!v)return;
   if(el.tagName==='SELECT'){var nv=norm(v);for(var j=0;j<el.options.length;j++){var o=el.options[j];
    if(norm(o.text).trim()===nv||norm(o.value)===nv||(nv.length>2&&norm(o.text).indexOf(nv)===0)){setV(el,o.value);break;}}}

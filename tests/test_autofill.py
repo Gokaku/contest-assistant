@@ -76,8 +76,9 @@ def test_fills_only_visible_fields_and_reports_on_submit(tm_page, app_url, site,
     assert v("#fn") == "Max" and v("[name=lastname]") == "Muster" and v("[name=email]") == "max.gs@example.de"
     assert v("[name=tel_required]") == "0151 2345678"                   # required phone: filled
     assert v("[name=tel_optional]") == ""                               # optional phone: left empty
-    for honeypot in ("phone_hidden", "street_hidden", "city_tiny", "zip_transparent"):
-        assert v(f"[name={honeypot}]") == "", honeypot                  # hidden fields never get data
+    for honeypot in ("phone_hidden", "street_hidden", "city_tiny", "zip_transparent", "street_clipped",
+                     "city_covered", "birthday_optional"):
+        assert v(f"[name={honeypot}]") == "", honeypot                  # hidden / optional fields never get data
     assert not tm_page.is_checked("[name=tb]")                          # consent stays yours
     tm_page.screenshot(path=SHOTS / "10_autofill.png", full_page=True)
 
@@ -157,7 +158,8 @@ def test_bookmarklet_skips_hidden_fields(page, site):
     page.goto(f"{site}/form.html")
     page.evaluate(bookmarklet.build(profile(phone="0151 2345678")))
     assert page.input_value("#fn") == "Max"
-    for honeypot in ("phone_hidden", "street_hidden", "city_tiny", "zip_transparent"):
+    for honeypot in ("phone_hidden", "street_hidden", "city_tiny", "zip_transparent", "street_clipped",
+                     "city_covered", "birthday_optional"):
         assert page.input_value(f"[name={honeypot}]") == "", honeypot
 
 

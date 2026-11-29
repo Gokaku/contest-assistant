@@ -38,7 +38,10 @@ def send(title, message, tag="contest"):
     if svc:
         if svc.startswith("notify."):
             svc = svc[len("notify."):]
-        _post(f"/services/notify/{svc}", {"title": title, "message": message,
+        # the phone app renders some HTML in notifications – keep strangers' text from using it
+        def no_html(t):
+            return str(t).replace("<", "‹").replace(">", "›")
+        _post(f"/services/notify/{svc}", {"title": no_html(title), "message": no_html(message),
                                            "data": {"tag": f"contest_{tag}", "group": "contests"}})
     _post("/services/persistent_notification/create",
           {"title": plain(title), "message": plain(message).replace("\n", "  \n")})

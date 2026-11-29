@@ -183,11 +183,21 @@ def mark_entered(gid, at=None):
     return True
 
 
-def report_token(reset=False):
+def _secret(name, reset=False):
     import secrets
 
-    tok = None if reset else get_setting("report_token")
+    tok = None if reset else get_setting(name)
     if not tok:
-        tok = secrets.token_urlsafe(24)
-        set_setting("report_token", tok)
+        tok = secrets.token_urlsafe(32)
+        set_setting(name, tok)
     return tok
+
+
+def report_token(reset=False):
+    """Key the script sends with entry reports (over your home network)."""
+    return _secret("report_token", reset)
+
+
+def sign_key(reset=False):
+    """Key that signs auto-fill markers. Never sent over the network by the script."""
+    return _secret("sign_key", reset)

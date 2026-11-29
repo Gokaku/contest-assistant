@@ -12,6 +12,7 @@ import pytest
 import requests
 from playwright.sync_api import expect
 
+from conftest import _orig_post
 from test_autofill import GM_STUBS, add, db, mark, script, sig
 
 APP = Path(__file__).resolve().parent.parent / "contest_assistant" / "app"
@@ -72,7 +73,7 @@ def test_redirect_into_lan_blocked(strict, monkeypatch):
     class Resp:
         status_code, headers = 302, {"Location": "http://router.example/admin"}
         def close(self): pass
-    monkeypatch.setattr(strict.requests, "get", lambda *a, **k: Resp())
+    monkeypatch.setattr(strict.requests.Session, "get", lambda *a, **k: Resp())
     with pytest.raises(strict.BlockedURL):
         strict.get("http://public.example/giveaway")
 
@@ -86,7 +87,7 @@ def test_huge_page_is_capped(strict, monkeypatch):
             while True:
                 yield b"x" * n
         def close(self): pass
-    monkeypatch.setattr(strict.requests, "get", lambda *a, **k: Resp())
+    monkeypatch.setattr(strict.requests.Session, "get", lambda *a, **k: Resp())
     r = strict.get("http://public.example/", max_bytes=100_000)
     assert len(r._content) == 100_000
 
@@ -177,3 +178,139 @@ def test_ui_loads_nothing_from_other_hosts(page, app_url):
     page.wait_for_load_state("networkidle")
     assert hosts == {app_url.split("/")[2]}
     assert page.evaluate("document.fonts.check('16px Manrope')")
+
+
+# --- review 1.3.2 -------------------------------------------------------------------------
+
+def test_changes_need_the_ui_header(app_url):
+    r = _orig_post(app_url + "api/userscript/reset-key")                       # like a cross-site form post
+    assert r.status_code == 403
+    r = _orig_post(app_url + "api/giveaways", data="url=https://x.de", headers={"Content-Type": "text/plain"})
+    assert r.status_code == 403
+
+
+def test_security_headers(app_url):
+    r = requests.get(app_url)
+    h = r.headers
+    assert "script-src 'self'" in h["Content-Security-Policy"] and "unsafe-inline" not in h["Content-Security-Policy"].split("script-src")[1].split(";")[0]
+    assert h["Referrer-Policy"] == "no-referrer" and h["X-Content-Type-Options"] == "nosniff"
+    assert h["Cross-Origin-Resource-Policy"] == "same-origin"
+    assert "<script>" not in r.text                                            # no inline script
+
+
+def test_userscript_cannot_be_loaded_as_script(app_url):
+    r = requests.get(app_url + "api/userscript.user.js?host=192.168.1.20")
+    assert r.headers["Content-Type"].startswith("text/plain") and r.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_signing_key_is_not_the_report_key(app_url):
+    code = requests.get(app_url + "api/userscript.user.js?host=192.168.1.20").text
+    token = code.split("var TOKEN=")[1].split(";")[0]
+    key = code.split("var SIGN_KEY=")[1].split(";")[0]
+    assert token != key and len(json.loads(key)) >= 40
+
+
+def test_open_links_send_no_referrer(page, app_url, env):
+    con = db(env)
+    con.execute("INSERT INTO giveaways(url,url_final,title,domain,status,score,found_at,active) VALUES"
+                "('https://www.ref.de/a','https://www.ref.de/a','Referrer Test','www.ref.de','new',90,?,'running')",
+                (time.time(),))
+    con.commit()
+    page.goto(app_url)
+    rel = page.get_by_test_id("ticket").filter(has_text="Referrer Test").get_by_test_id("open").get_attribute("rel")
+    assert "noreferrer" in rel
+    con.execute("UPDATE giveaways SET status='ignored' WHERE title='Referrer Test'")
+    con.commit()
+
+
+def test_dns_rebinding_blocked_at_connect(strict, monkeypatch):
+    # the name looked public when checked, but resolves to the LAN when the connection is made
+    answers = iter(["93.184.216.34", "192.168.1.1"])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", (next(answers), 0))])
+    with pytest.raises(strict.BlockedURL):
+        strict.get("http://rebind.example/")
+
+
+def test_test_switches_ignored_inside_home_assistant(monkeypatch):
+    monkeypatch.setenv("ALLOW_PRIVATE_FETCH", "1")
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "x")
+    import net
+    net = importlib.reload(net)
+    with pytest.raises(net.BlockedURL):
+        net.check("http://192.168.1.1/")
+    monkeypatch.delenv("SUPERVISOR_TOKEN")
+    importlib.reload(net)
+
+
+def _mail(frm, subject, body, auth=None):
+    from email.message import EmailMessage
+    m = EmailMessage()
+    if auth:
+        for a in auth:
+            m["Authentication-Results"] = a
+    m["From"], m["Subject"] = frm, subject
+    m.set_content(body)
+    return m
+
+
+@pytest.fixture
+def mw(workdir):
+    os.environ["DB_PATH"] = str(workdir / "sec2.db")
+    import store, mailwatch  # noqa: E401
+    store._conn = None
+    importlib.reload(store)
+    mailwatch = importlib.reload(mailwatch)
+    sent = []
+    mailwatch.notify.send = lambda t, m, tag="": sent.append((t, m))
+    return store, mailwatch, sent
+
+
+def _giveaway(store, dom, title):
+    return store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,entered_at,found_at) VALUES"
+                   "(?,?,?,?,'entered',90,?,1)", (f"https://www.{dom}/gs", f"https://www.{dom}/gs", title, f"www.{dom}", time.time()))
+
+
+def test_unverified_win_mail_does_not_mark_won(mw):
+    store, mailwatch, sent = mw
+    gid = _giveaway(store, "fahrrad-shop.de", "E-Bike")
+    # looks real (links to the giveaway, same domain in From) but no provider confirmation
+    mailwatch.handle("w1", _mail("Fahrrad-Shop <gewinn@fahrrad-shop.de>", "Sie haben gewonnen!",
+                                 "Glückwunsch! https://www.fahrrad-shop.de/gs"))
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "entered"
+    assert "NOT verified" in sent[-1][1]
+
+
+def test_verified_win_mail_marks_won(mw):
+    store, mailwatch, sent = mw
+    gid = _giveaway(store, "kamera-welt.de", "Kamera")
+    mailwatch.handle("w2", _mail("Kamera-Welt <gewinn@kamera-welt.de>", "Sie haben gewonnen!", "Glückwunsch!",
+                                 auth=["mx.gmx.net; dkim=pass header.d=kamera-welt.de; spf=pass smtp.mailfrom=gewinn@kamera-welt.de"]))
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "won"
+    assert "sender verified" in sent[-1][1]
+
+
+def test_forged_auth_header_below_provider_is_ignored(mw):
+    store, mailwatch, _ = mw
+    gid = _giveaway(store, "uhren-laden.de", "Uhr")
+    mailwatch.handle("w3", _mail("Uhren <gewinn@uhren-laden.de>", "Sie haben gewonnen!", "Glückwunsch!",
+                                 auth=["mx.gmx.net; dkim=fail header.d=uhren-laden.de",
+                                       "attacker; dkim=pass header.d=uhren-laden.de"]))
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "entered"
+
+
+def test_odd_folder_names_skipped():
+    import mailwatch
+    for bad in ('INBOX" LOGOUT', "a\r\nb", 'x\\y'):
+        assert not mailwatch.SAFE_FOLDER.match(bad)
+    assert mailwatch.SAFE_FOLDER.match("[Gmail]/Spam") and mailwatch.SAFE_FOLDER.match("Spamverdacht")
+
+
+def test_push_text_has_no_html(monkeypatch):
+    import notify
+    notify = importlib.reload(notify)
+    posted = []
+    monkeypatch.setattr(notify, "_post", lambda path, payload: posted.append((path, payload)))
+    monkeypatch.setattr(notify.config, "load", lambda: {"notify_service": "notify.mobile_app_x"})
+    notify.send("<b>Win</b>", "<a href='https://phish.example'>klick</a>")
+    push = [p for path, p in posted if path.startswith("/services/notify/")][0]
+    assert "<" not in push["title"] + push["message"]
