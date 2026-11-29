@@ -500,3 +500,74 @@ def test_unsubscribe_post_is_size_and_time_limited(monkeypatch):
     assert time.time() - t < 5
     monkeypatch.delenv("ALLOW_PRIVATE_FETCH")
     importlib.reload(net)
+
+
+# --- review 1.6.2 -------------------------------------------------------------------------
+
+class _FakeIMAP:
+    """A tiny IMAP server stand-in: one folder with the given raw mails."""
+    def __init__(self, mails):
+        self.mails = mails
+
+    def __call__(self, *a, **k):
+        return self
+
+    def login(self, u, p): pass
+    def logout(self): pass
+    def list(self): return "OK", [b'(\\HasNoChildren) "/" "INBOX"']
+    def select(self, f, readonly=True): return "OK", [b"1"]
+
+    def uid(self, cmd, *args):
+        if cmd == "search":
+            return "OK", [b" ".join(str(i + 1).encode() for i in range(len(self.mails)))]
+        n = int(args[0]) - 1
+        return "OK", [(b"1 (BODY[] {1}", self.mails[n])]
+
+
+def test_broken_mail_does_not_stop_the_inbox_check(mw, monkeypatch):
+    store, mailwatch, _ = mw
+    good = _mail("Shop <info@ok-shop.de>", "Vielen Dank für Ihre Teilnahme", "Viel Glück!").as_bytes()
+    fake = _FakeIMAP([b"From: x@y.de\r\nSubject: boom\r\n\r\nx", good])
+    monkeypatch.setattr(mailwatch.imaplib, "IMAP4_SSL", fake)
+    real = mailwatch.handle
+    monkeypatch.setattr(mailwatch, "handle", lambda key, msg, raw=None: (_ for _ in ()).throw(ValueError("odd"))
+                        if msg["Subject"] == "boom" else real(key, msg, raw=raw))
+    cfg = {"imap_server": "x", "imap_user": "u@x.de", "imap_password": "p", "imap_folders": ["INBOX"]}
+    assert mailwatch.run(cfg)["new_mails"] == 2
+    kinds = {r["subject"]: r["kind"] for r in store.q("SELECT subject, kind FROM mails")}
+    assert kinds["(unreadable mail)"] == "other" and kinds["Vielen Dank für Ihre Teilnahme"] == "entry"
+    assert mailwatch.run(cfg)["new_mails"] == 0                  # not retried forever
+
+
+def test_mail_flood_is_spread_over_several_checks(mw, monkeypatch):
+    store, mailwatch, _ = mw
+    flood = [_mail("Win <a@flood.de>", f"Sie haben gewonnen {i}", "Glückwunsch").as_bytes() for i in range(5)]
+    monkeypatch.setattr(mailwatch.imaplib, "IMAP4_SSL", _FakeIMAP(flood))
+    monkeypatch.setattr(mailwatch, "RUN_SECONDS", 0)
+    cfg = {"imap_server": "x", "imap_user": "flood@x.de", "imap_password": "p", "imap_folders": ["INBOX"]}
+    r = mailwatch.run(cfg)
+    assert r["new_mails"] == 0 and r["note"] == "More mails next time"
+    monkeypatch.setattr(mailwatch, "RUN_SECONDS", 240)
+    assert mailwatch.run(cfg)["new_mails"] == 5
+
+
+def test_page_that_crashes_analysis_does_not_stop_search(workdir, monkeypatch):
+    os.environ["DB_PATH"] = str(workdir / "poison.db")
+    import store, finder  # noqa: E401
+    store._conn = None
+    importlib.reload(store)
+    finder = importlib.reload(finder)
+    monkeypatch.setattr(finder, "active_sources", lambda cfg: ["https://dir.example/feed"])
+    monkeypatch.setattr(finder, "read_source", lambda src: ([("https://a.example/1", "A", None),
+                                                            ("https://b.example/2", "B", None)], "feed"))
+    monkeypatch.setattr(finder.time, "sleep", lambda s: None)
+    seen = []
+
+    def add(link, *a, **k):
+        seen.append(link)
+        if "a.example" in link:
+            raise ValueError("odd page")
+        return 1, True
+    monkeypatch.setattr(finder, "add", add)
+    monkeypatch.setattr(finder, "recheck", lambda *a, **k: {})
+    assert finder.run({})["new"] == 1 and seen == ["https://a.example/1", "https://b.example/2"]

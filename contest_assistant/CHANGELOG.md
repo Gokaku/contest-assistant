@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.2 – third review
+
+No need to reinstall the script this time.
+
+- A flood of fake "you won" mails can't tie up the inbox check any more: each check stops after 4 minutes and continues next time; signature keys from DNS are cached.
+- One broken mail no longer stops every future inbox check, and one odd page no longer stops the giveaway search – they're skipped and logged.
+
 ## 1.6.1 – follow-up review
 
 **Install the auto-fill script again from Setup** (also if you just did it for 1.6.0).

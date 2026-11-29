@@ -181,9 +181,25 @@ def match_giveaway(sender_addr, subject, text, links, statuses=("entered", "won"
 DNS_FUNC = globals().get("DNS_FUNC")     # None in the add-on; tests put a fake DNS here (kept across reloads)
 
 
+_dns_cache = {}
+RUN_SECONDS = 240        # one inbox check; whatever is left is handled next time
+
+
 def _dns_txt(name, timeout=3):
     if DNS_FUNC:
         return DNS_FUNC(name, timeout=timeout)
+    key = name.decode("ascii", "ignore") if isinstance(name, bytes) else str(name)
+    hit = _dns_cache.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    value = _dns_lookup(name, timeout)
+    if len(_dns_cache) > 500:
+        _dns_cache.clear()
+    _dns_cache[key] = (time.time() + 600, value)
+    return value
+
+
+def _dns_lookup(name, timeout):
     import dns.resolver
     res = dns.resolver.Resolver()
     res.lifetime = timeout
@@ -389,7 +405,8 @@ def run(cfg):
     if not (host and user and pw):
         return {"note": "IMAP not set up"}
     since = (datetime.now() - timedelta(days=int(cfg.get("mail_days", 14)))).strftime("%d-%b-%Y")
-    checked = 0
+    checked, more = 0, False
+    deadline = time.monotonic() + RUN_SECONDS
     try:
         M = _login(cfg)
     except Exception as e:  # noqa: BLE001
@@ -410,15 +427,26 @@ def run(cfg):
                 key = f"{user}:{folder}:{uid.decode()}"
                 if store.q("SELECT 1 AS x FROM mails WHERE uid=?", (key,), one=True):
                     continue
+                if time.monotonic() > deadline:
+                    more = True          # e.g. a flood of mails – the rest waits for the next check
+                    break
                 # at most the first 2 MB – enough for any text, keeps huge attachments out of memory
                 typ, md = M.uid("fetch", uid, "(BODY.PEEK[]<0.2000000>)")
                 raw = next((p[1] for p in md or [] if isinstance(p, tuple)), None)
                 if raw:
-                    handle(key, email.message_from_bytes(raw), raw=raw)
+                    try:
+                        handle(key, email.message_from_bytes(raw), raw=raw)
+                    except Exception:  # noqa: BLE001
+                        # one broken mail must not stop every future inbox check
+                        log.exception("Couldn't read mail %s – skipped", key)
+                        store.x("INSERT OR IGNORE INTO mails(uid,sender,subject,kind,flags,seen_at) "
+                                "VALUES(?,?,?,?,?,?)", (key, "", "(unreadable mail)", "other", "[]", time.time()))
                     checked += 1
+            if more:
+                break
     finally:
         try:
             M.logout()
         except Exception:  # noqa: BLE001
             pass
-    return {"new_mails": checked}
+    return {"new_mails": checked, **({"note": "More mails next time"} if more else {})}

@@ -346,7 +346,11 @@ def recheck(limit=40, max_age_h=20):
         (time.time() - max_age_h * 3600, limit))
     ended = 0
     for g in rows:
-        a = analyze(g["url_final"] or g["url"], follow=False)
+        try:
+            a = analyze(g["url_final"] or g["url"], follow=False)
+        except Exception:  # noqa: BLE001
+            log.exception("Couldn't re-check giveaway %s", g["id"])
+            a = {"active": "unknown"}
         if a["active"] == "unknown":  # page temporarily unreachable → don't mark as ended
             store.x("UPDATE giveaways SET checked_at=? WHERE id=?", (time.time(), g["id"]))
             continue
@@ -471,7 +475,12 @@ def run(cfg):
             if store.q("SELECT 1 AS x FROM giveaways WHERE url=? OR url_final=?", (link, link), one=True):
                 continue
             analysed += 1
-            gid, is_new = add(link, title, source=urlparse(src).hostname, cfg=cfg, answer=answer)
+            try:
+                gid, is_new = add(link, title, source=urlparse(src).hostname, cfg=cfg, answer=answer)
+            except Exception:  # noqa: BLE001
+                # one odd page must not stop the search (it would hit the same page again every run)
+                log.exception("Couldn't check %s – skipped", link)
+                continue
             if gid:
                 found += 1
             if is_new:
