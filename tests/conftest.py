@@ -1,0 +1,96 @@
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+APP = ROOT / "gewinnspiel_assistent" / "app"
+SITES = Path(__file__).resolve().parent / "sites"
+
+PROFILE = {"anrede": "Herr", "vorname": "Max", "nachname": "Muster", "email": "max.gs@example.de",
+           "strasse": "Hauptstraße", "hausnummer": "5", "plz": "12345", "ort": "Berlin",
+           "land": "Deutschland", "telefon": "", "geburtsdatum": "1990-04-07",
+           "mindest_score": 60, "feeds": [], "suche_intervall_stunden": 48, "mail_intervall_minuten": 720}
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def wait(url, timeout=15):
+    import urllib.request
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            urllib.request.urlopen(url, timeout=1)
+            return
+        except Exception:
+            time.sleep(0.2)
+    raise RuntimeError(f"{url} nicht erreichbar")
+
+
+@pytest.fixture(scope="session")
+def workdir():
+    d = Path(tempfile.mkdtemp(prefix="gwa-"))
+    shutil.copytree(SITES, d / "sites")
+    (d / "options.json").write_text(json.dumps(PROFILE))
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
+def site(workdir):
+    port = free_port()
+    p = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+                         cwd=workdir / "sites", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    wait(base + "/good.html")
+    yield base
+    p.terminate()
+
+
+@pytest.fixture(scope="session")
+def env(workdir):
+    e = dict(os.environ, DB_PATH=str(workdir / "test.db"), OPTIONS_PATH=str(workdir / "options.json"),
+             ALLOW_ALL="1")
+    e.pop("SUPERVISOR_TOKEN", None)
+    return e
+
+
+@pytest.fixture(scope="session")
+def app_url(env, site):
+    port = free_port()
+    p = subprocess.Popen([sys.executable, str(APP / "main.py")], cwd=APP, env=dict(env, PORT=str(port)),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}/"
+    wait(base)
+    yield base
+    p.terminate()
+
+
+@pytest.fixture(scope="session")
+def browser():
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def page(browser):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, locale="de-DE")
+    pg = ctx.new_page()
+    yield pg
+    ctx.close()
