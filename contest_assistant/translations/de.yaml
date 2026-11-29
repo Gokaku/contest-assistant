@@ -1,0 +1,71 @@
+configuration:
+  salutation:
+    name: Anrede
+    description: So wie die Formulare es erwarten, z. B. Herr oder Frau.
+  first_name:
+    name: Vorname
+    description: Wird vom Ausfüll-Lesezeichen genutzt.
+  last_name:
+    name: Nachname
+  email:
+    name: E-Mail
+    description: Am besten eine eigene Adresse nur für Gewinnspiele.
+  street:
+    name: Straße
+  house_number:
+    name: Hausnummer
+  postal_code:
+    name: PLZ
+  city:
+    name: Ort
+  country:
+    name: Land
+    description: z. B. Deutschland
+  phone:
+    name: Telefon
+    description: Am besten leer lassen, nur wenn Formulare es verlangen.
+  birth_date:
+    name: Geburtsdatum
+    description: Format JJJJ-MM-TT
+  imap_server:
+    name: IMAP-Server
+    description: 'Gmail: imap.gmail.com, GMX: imap.gmx.net, web.de: imap.web.de'
+  imap_port:
+    name: IMAP-Port
+    description: Meist 993
+  imap_user:
+    name: IMAP-Benutzer
+    description: Deine vollständige Mailadresse
+  imap_password:
+    name: IMAP-Passwort
+    description: Gmail braucht ein App-Passwort von myaccount.google.com/apppasswords
+  imap_folders:
+    name: Mail-Ordner
+    description: Zu prüfende Ordner. INBOX reicht, der Spam-Ordner kommt automatisch dazu.
+  include_spam:
+    name: Spam-Ordner prüfen
+    description: Findet und prüft den Spam-Ordner automatisch. Gewinn-Mails landen oft dort.
+  mail_days:
+    name: Tage zurück
+    description: Wie weit beim ersten Check zurückgeschaut wird.
+  feeds:
+    name: Feeds
+    description: RSS-Feeds mit Gewinnspielen. Geht auch im Add-on unter Setup.
+  blocked_words:
+    name: Sperrwörter
+    description: Gewinnspiele mit diesen Wörtern im Titel werden aussortiert.
+  min_score:
+    name: Mindest-Score
+    description: 0 bis 100. Darunter landet ein Gewinnspiel unter Filtered out.
+  search_interval_hours:
+    name: Suche alle (Stunden)
+  mail_interval_minutes:
+    name: Postfach prüfen alle (Minuten)
+  notify_service:
+    name: Benachrichtigungsdienst
+    description: z. B. notify.mobile_app_dein_handy für Push-Nachrichten.
+  notify_new_giveaways:
+    name: Bei neuen Gewinnspielen benachrichtigen
+  reminder_hour:
+    name: Uhrzeit Tages-Erinnerung
+    description: Wann du an tägliche Gewinnspiele erinnert wirst (0 bis 23).

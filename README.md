@@ -8,19 +8,22 @@ The detection is tuned for German giveaways and mails and also understands Engli
 
 - **Finds giveaways:** reads RSS feeds (Google Alerts works well) and gives every page a legit score from 0 to 100. It checks for an imprint, terms and conditions and a privacy policy, and spots red flags like paid SMS, subscription traps, entry services or data sharing with ad partners. Dodgy giveaways go to *Filtered out*.
 - **Tracks end dates:** reads the closing date, re-checks new and entered giveaways regularly (still running? page gone? says “ended”?) and shows the state on each ticket.
-- **Fill in bookmark:** types your name, address, email and birth date into the form with one tap. It never submits anything.
+- **Follows the real link:** feed entries often point to news or directory pages. The add-on follows their “Zum Gewinnspiel” link and rates the actual giveaway.
+- **Fill in bookmark:** types your name, address, email and birth date into the form with one tap. It never submits anything. In the Home Assistant app, where bookmarks don't work, **My details** lets you copy each field with one tap.
+- **Daily giveaways and Advent calendars:** recognised automatically and listed under *Enter again today* until they end.
 - **Tracks your entries:** *New*, *Entered*, *Won*, *Expired* and *Filtered out*, with the date you entered and the result.
 - **Watches your inbox (IMAP, read-only):** recognises win mails, rejections, confirmation mails (double opt-in) and **fake win mails** (fees, gift cards, bank details, time pressure, short links). Mails are matched to your entries by sender domain, and the result is set on the ticket.
-- **Notifications:** push to your phone (`notify_service`) and a Home Assistant notification.
-- **Sensors:** `sensor.contest_assistant_new`, `sensor.contest_assistant_entered`, `sensor.contest_assistant_won` and `sensor.contest_assistant_win_mails` for your dashboard.
+- **Watches your spam folder:** found automatically, with a connection test in the Setup tab.
+- **Notifications:** push to your phone (`notify_service`) and a Home Assistant notification for new giveaways, giveaways ending tomorrow you haven't entered, daily giveaways, wins, scam warnings and confirmation mails.
+- **Sensors:** `sensor.contest_assistant_new`, `_entered`, `_won`, `_win_mails`, `_daily_due` and `_ending_soon` for your dashboard.
 
 ## Install
 
 1. In Home Assistant go to **Settings → Add-ons → Add-on Store → ⋮ → Repositories** and add `https://github.com/Gokaku/contest-assistant`.
    Or copy the `contest_assistant` folder to `/addons/` via Samba and reload the store.
 2. Install **Contest Assistant**.
-3. In the **Configuration** tab, fill in your details, IMAP login and feeds (see below), then start it.
-4. Open **Contests** in the sidebar and set up the bookmark under **Setup**.
+3. In the **Configuration** tab, fill in your details and IMAP login (see below), then start it.
+4. Open **Contests** in the sidebar. Under **Setup**, add feeds, test the inbox connection and set up the bookmark.
 
 ## Configuration
 
@@ -29,11 +32,14 @@ The detection is tuned for German giveaways and mails and also understands Engli
 | `salutation` … `birth_date` | Your details for filling in forms. Use the salutation the forms expect (e.g. `Herr`/`Frau`). Birth date as `YYYY-MM-DD`. Best leave `phone` empty. |
 | `email` | Ideally a **separate address just for giveaways**. |
 | `imap_server`, `imap_port`, `imap_user`, `imap_password` | Login for that inbox. GMX: `imap.gmx.net`, web.de: `imap.web.de`, Gmail: `imap.gmail.com` (with an app password). |
-| `imap_folders` | Folders to check. **Add the spam folder** (GMX: `Spamverdacht`, Gmail: `[Gmail]/Spam`). |
-| `feeds` | RSS feeds with giveaways, see below. |
-| `blocked_words` | Giveaways with these words in the title are filtered out. |
+| `imap_folders` | Folders to check. `INBOX` is enough. |
+| `include_spam` | Find and check the spam folder automatically (default on). |
+| `feeds` | RSS feeds with giveaways, see below. Can also be added in the Setup tab. |
+| `blocked_words` | Giveaways with these words in the title are filtered out. Can also be set in the Setup tab. |
 | `min_score` | Minimum legit score for a giveaway to show under *New* (default 60). |
 | `notify_service` | e.g. `notify.mobile_app_your_phone` for push notifications. |
+| `notify_new_giveaways` | Push when new giveaways are found (default on). |
+| `reminder_hour` | Hour of the daily reminder for daily giveaways (default 9). |
 
 ### Where feeds come from
 
@@ -41,7 +47,7 @@ The easiest source is **Google Alerts**:
 
 1. On google.com/alerts create an alert, e.g. `Gewinnspiel Teilnahmebedingungen` or `"Gewinnspiel" "Teilnahmeschluss"`.
 2. Under options choose “Deliver to: **RSS feed**”.
-3. Copy the feed URL into `feeds`.
+3. Paste the feed URL under **Setup → Giveaway sources**. The add-on checks it before saving.
 
 Many giveaway directories also offer RSS feeds. Links you find yourself can be pasted under *New* to get checked.
 

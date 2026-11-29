@@ -43,6 +43,8 @@ def update_sensors():
         "sensor.contest_assistant_entered": (c.get("entered", 0), "Contests entered", "mdi:check-circle"),
         "sensor.contest_assistant_won": (c.get("won", 0), "Contests won", "mdi:trophy"),
         "sensor.contest_assistant_win_mails": (c.get("mail_win", 0), "Contest win mails", "mdi:email-alert"),
+        "sensor.contest_assistant_daily_due": (c.get("daily_due", 0), "Daily contests to enter", "mdi:calendar-refresh"),
+        "sensor.contest_assistant_ending_soon": (c.get("ending_soon", 0), "Contests ending soon", "mdi:timer-sand"),
     }
     for eid, (val, name, icon) in sensors.items():
         _post(f"/states/{eid}", {"state": val, "attributes": {"friendly_name": name, "icon": icon,

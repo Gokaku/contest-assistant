@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 
 DB_PATH = os.environ.get("DB_PATH", "/data/contests.db")
 
@@ -43,7 +44,19 @@ CREATE TABLE IF NOT EXISTS mails(
   seen_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_mail_kind ON mails(kind);
+CREATE TABLE IF NOT EXISTS settings(
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
 """
+
+# columns added after 1.0.0 – added to existing databases on start
+MIGRATIONS = [
+    ("daily", "INTEGER DEFAULT 0"),        # giveaway allows one entry per day
+    ("last_entry_at", "REAL"),             # last time you entered (daily giveaways)
+    ("entries", "INTEGER DEFAULT 0"),      # how often you entered
+    ("reminded", "INTEGER DEFAULT 0"),     # "ends tomorrow" reminder sent
+]
 
 _lock = threading.RLock()
 _conn = None
@@ -55,6 +68,11 @@ def _db():
         _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        cols = {r[1] for r in _conn.execute("PRAGMA table_info(giveaways)")}
+        for col, typ in MIGRATIONS:
+            if col not in cols:
+                _conn.execute(f"ALTER TABLE giveaways ADD COLUMN {col} {typ}")
+        _conn.commit()
     return _conn
 
 
@@ -88,6 +106,25 @@ def x(sql, args=()):
         return cur.lastrowid
 
 
+# --- settings changed in the UI (feeds, blocked words) -----------------------
+
+def get_setting(key, default=None):
+    r = q("SELECT value FROM settings WHERE key=?", (key,), one=True)
+    if not r:
+        return default
+    try:
+        return json.loads(r["value"])
+    except json.JSONDecodeError:
+        return default
+
+
+def set_setting(key, value):
+    x("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      (key, json.dumps(value, ensure_ascii=False)))
+
+
+# --- housekeeping ------------------------------------------------------------
+
 def expire():
     today = "date('now','localtime')"
     x(f"UPDATE giveaways SET active='ended' WHERE ends IS NOT NULL AND ends < {today}")
@@ -97,8 +134,28 @@ def expire():
       "AND ends IS NOT NULL AND ends < date('now','localtime','-45 days')")
 
 
+def prune(mail_days=14):
+    """Keeps the database small. Entered and won giveaways are kept forever."""
+    keep_mail = max(int(mail_days) + 7, 30) * 86400
+    x("DELETE FROM mails WHERE kind='other' AND seen_at < ?", (time.time() - keep_mail,))
+    x("DELETE FROM mails WHERE kind!='other' AND seen_at < ?", (time.time() - 365 * 86400,))
+    x("DELETE FROM giveaways WHERE status IN ('expired','filtered','ignored') AND found_at < ?",
+      (time.time() - 180 * 86400,))
+
+
 def counts():
     out = {r["status"]: r["n"] for r in q("SELECT status, COUNT(*) AS n FROM giveaways GROUP BY status")}
     for kind in ("win", "confirmation", "suspicious", "lost"):
         out[f"mail_{kind}"] = q("SELECT COUNT(*) AS n FROM mails WHERE kind=?", (kind,), one=True)["n"]
+    out["daily_due"] = len(daily_due())
+    out["ending_soon"] = q(
+        "SELECT COUNT(*) AS n FROM giveaways WHERE status='new' AND ends IS NOT NULL "
+        "AND ends BETWEEN date('now','localtime') AND date('now','localtime','+2 days')", one=True)["n"]
     return out
+
+
+def daily_due():
+    """Daily giveaways you entered before but not yet today."""
+    return q("SELECT * FROM giveaways WHERE status='entered' AND daily=1 AND active!='ended' "
+             "AND (last_entry_at IS NULL OR date(last_entry_at,'unixepoch','localtime') < date('now','localtime')) "
+             "ORDER BY CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends")

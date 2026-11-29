@@ -116,15 +116,29 @@ def classify(sender_addr, subject, text, links):
         if kind == "win" and (strong or len(weak) >= 2):
             kind = "suspicious"
 
-    # match to a giveaway you entered
-    giveaway = None
-    if kind != "other":
-        doms = {base_domain(sender_addr.split("@")[-1])} | {base_domain(urlparse(u).hostname) for u in links[:200]}
-        for g in store.q("SELECT id, title, domain FROM giveaways WHERE status IN ('entered','won')"):
-            if base_domain(g["domain"]) in doms:
-                giveaway = g
-                break
+    giveaway = match_giveaway(sender_addr, subject, text, links) if kind != "other" else None
     return kind, flags, giveaway
+
+
+def match_giveaway(sender_addr, subject, text, links):
+    """Finds the giveaway you entered that this mail belongs to.
+
+    1. sender or link domain equals the giveaway's domain
+    2. otherwise the brand name (e.g. "musterfirma" from musterfirma.de) appears in sender, subject or text
+       – many brands send through agencies or newsletter services.
+    """
+    entered = store.q("SELECT id, title, domain FROM giveaways WHERE status IN ('entered','won') "
+                      "ORDER BY entered_at DESC")
+    doms = {base_domain(sender_addr.split("@")[-1])} | {base_domain(urlparse(u).hostname) for u in links[:200]}
+    for g in entered:
+        if base_domain(g["domain"]) in doms:
+            return g
+    hay = f"{sender_addr} {subject} {text[:4000]}".lower()
+    for g in entered:
+        brand = base_domain(g["domain"]).split(".")[0]
+        if len(brand) >= 4 and re.search(rf"\b{re.escape(brand)}\b", hay):
+            return g
+    return None
 
 
 def handle(key, msg):
@@ -156,16 +170,85 @@ def handle(key, msg):
                     "otherwise your entry often doesn't count.", tag="confirmation")
 
 
+LIST_RE = re.compile(r'\((?P<flags>[^)]*)\)\s+(?P<delim>"[^"]*"|NIL)\s+(?P<name>.+)$')
+SPAM_NAME = re.compile(r"spam|junk|unerw(ü|ue)nscht|bulk", re.I)
+
+
+def list_folders(M):
+    """Returns [(name, is_spam)] for every selectable folder."""
+    typ, data = M.list()
+    out = []
+    for raw in data or []:
+        line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        m = LIST_RE.match(line)
+        if not m:
+            continue
+        flags = m["flags"].lower()
+        if "\\noselect" in flags:
+            continue
+        name = m["name"].strip()
+        if name.startswith('"') and name.endswith('"'):
+            name = name[1:-1].replace('\\"', '"')
+        out.append((name, "\\junk" in flags or bool(SPAM_NAME.search(name))))
+    return out
+
+
+def folders_to_check(M, cfg):
+    wanted = list(cfg.get("imap_folders") or ["INBOX"])
+    if cfg.get("include_spam", True):
+        for name, spam in list_folders(M):
+            if spam and name not in wanted:
+                wanted.append(name)
+    return wanted
+
+
+def _login(cfg):
+    host, user, pw = cfg.get("imap_server"), cfg.get("imap_user"), cfg.get("imap_password")
+    M = imaplib.IMAP4_SSL(host, int(cfg.get("imap_port") or 993), timeout=30)
+    M.login(user, pw)
+    return M
+
+
+def friendly_error(e):
+    msg = str(e)
+    if isinstance(e, imaplib.IMAP4.error) and re.search(r"auth|credential|login|password", msg, re.I):
+        return ("Login failed. Check user and password. Gmail needs an app password "
+                "(myaccount.google.com/apppasswords), GMX and web.de need IMAP turned on in their settings.")
+    if isinstance(e, (OSError, TimeoutError)):
+        return f"Can't reach the mail server ({type(e).__name__}). Check imap_server and imap_port."
+    return f"{type(e).__name__}: {msg}"
+
+
+def test_connection(cfg):
+    if not (cfg.get("imap_server") and cfg.get("imap_user") and cfg.get("imap_password")):
+        return {"ok": False, "error": "Fill in imap_server, imap_user and imap_password in the Configuration tab."}
+    try:
+        M = _login(cfg)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": friendly_error(e)}
+    try:
+        folders = list_folders(M)
+        return {"ok": True, "folders": [f for f, _ in folders], "spam": [f for f, s in folders if s],
+                "checked": folders_to_check(M, cfg)}
+    finally:
+        try:
+            M.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def run(cfg):
     host, user, pw = cfg.get("imap_server"), cfg.get("imap_user"), cfg.get("imap_password")
     if not (host and user and pw):
         return {"note": "IMAP not set up"}
     since = (datetime.now() - timedelta(days=int(cfg.get("mail_days", 14)))).strftime("%d-%b-%Y")
     checked = 0
-    M = imaplib.IMAP4_SSL(host, int(cfg.get("imap_port") or 993), timeout=30)
     try:
-        M.login(user, pw)
-        for folder in cfg.get("imap_folders") or ["INBOX"]:
+        M = _login(cfg)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(friendly_error(e)) from e
+    try:
+        for folder in folders_to_check(M, cfg):
             typ, _ = M.select(f'"{folder}"', readonly=True)
             if typ != "OK":
                 log.warning("Folder %s not found", folder)

@@ -1,5 +1,5 @@
 name: Contest Assistant
-version: "1.0.0"
+version: "1.1.0"
 slug: contest_assistant
 description: Finds legit giveaways, pre-fills entry forms and watches your inbox for wins.
 url: https://github.com/Gokaku/contest-assistant
@@ -30,6 +30,7 @@ options:
   imap_password: ""
   imap_folders:
     - INBOX
+  include_spam: true
   mail_days: 14
   feeds: []
   blocked_words: []
@@ -37,6 +38,8 @@ options:
   search_interval_hours: 6
   mail_interval_minutes: 10
   notify_service: ""
+  notify_new_giveaways: true
+  reminder_hour: 9
 schema:
   salutation: str?
   first_name: str?
@@ -55,6 +58,7 @@ schema:
   imap_password: password?
   imap_folders:
     - str
+  include_spam: bool
   mail_days: int(1,90)
   feeds:
     - url
@@ -64,3 +68,5 @@ schema:
   search_interval_hours: float(0.5,48)
   mail_interval_minutes: int(2,720)
   notify_service: str?
+  notify_new_giveaways: bool
+  reminder_hour: int(0,23)

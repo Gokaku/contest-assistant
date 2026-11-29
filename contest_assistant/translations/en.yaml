@@ -1,0 +1,71 @@
+configuration:
+  salutation:
+    name: Salutation
+    description: As the forms expect it, e.g. Herr or Frau.
+  first_name:
+    name: First name
+    description: Used by the Fill in bookmark.
+  last_name:
+    name: Last name
+  email:
+    name: Email
+    description: Ideally a separate address just for giveaways.
+  street:
+    name: Street
+  house_number:
+    name: House number
+  postal_code:
+    name: Postal code
+  city:
+    name: City
+  country:
+    name: Country
+    description: e.g. Deutschland
+  phone:
+    name: Phone
+    description: Best left empty, only fill in if forms require it.
+  birth_date:
+    name: Birth date
+    description: Format YYYY-MM-DD
+  imap_server:
+    name: IMAP server
+    description: 'Gmail: imap.gmail.com, GMX: imap.gmx.net, web.de: imap.web.de'
+  imap_port:
+    name: IMAP port
+    description: Usually 993
+  imap_user:
+    name: IMAP user
+    description: Your full email address
+  imap_password:
+    name: IMAP password
+    description: Gmail needs an app password from myaccount.google.com/apppasswords
+  imap_folders:
+    name: Mail folders
+    description: Folders to check. INBOX is enough, the spam folder is added automatically.
+  include_spam:
+    name: Check spam folder
+    description: Finds and checks the spam folder automatically. Win mails often land there.
+  mail_days:
+    name: Days of mail
+    description: How far back to look on the first check.
+  feeds:
+    name: Feeds
+    description: RSS feeds with giveaways. You can also add them in the add-on's Setup tab.
+  blocked_words:
+    name: Blocked words
+    description: Giveaways with these words in the title are filtered out.
+  min_score:
+    name: Minimum legit score
+    description: 0 to 100. Giveaways below this go to Filtered out.
+  search_interval_hours:
+    name: Search every (hours)
+  mail_interval_minutes:
+    name: Check inbox every (minutes)
+  notify_service:
+    name: Notify service
+    description: e.g. notify.mobile_app_your_phone for push notifications.
+  notify_new_giveaways:
+    name: Notify about new giveaways
+  reminder_hour:
+    name: Daily reminder hour
+    description: When to remind you about daily giveaways (0 to 23).

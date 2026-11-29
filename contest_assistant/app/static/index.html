@@ -118,6 +118,26 @@
   code{background:var(--ink);padding:1px 6px;border-radius:4px;color:var(--foam);font-size:14px}
   .err{color:#ff9aa8}
 
+  .section-h{font:800 22px/1.2 var(--f-display);color:#fff;margin:6px 0 4px}
+  .section-p{color:var(--foam-mut);margin:0 0 14px;max-width:60ch}
+  details.panel>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+  details.panel>summary::-webkit-details-marker{display:none}
+  details.panel>summary h2{margin:0}
+  details.panel>summary::after{content:"Show";font:700 14px var(--f-body);color:var(--foam-mut)}
+  details.panel[open]>summary::after{content:"Hide"}
+  .copylist{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+  .copylist button{width:100%;text-align:left;background:var(--ink);border:2px solid var(--ink-line);border-radius:6px;
+    color:#fff;padding:7px 10px;cursor:pointer;font:16px var(--f-body);min-height:52px}
+  .copylist small{display:block;color:var(--foam-mut);font-size:12px}
+  .copylist button.done{border-color:var(--paper-in)}
+  .flist{list-style:none;margin:10px 0 0;padding:0}
+  .flist li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--ink-line);
+    font-size:14px;color:var(--foam);overflow-wrap:anywhere}
+  .flist li span{min-width:0}
+  .flist .src{color:var(--foam-mut);font-size:12px;white-space:nowrap}
+  .linkbtn{background:none;border:0;color:#ff9aa8;font:700 14px var(--f-body);cursor:pointer;text-decoration:underline;padding:4px;flex:none}
+  .ok{color:#7ee2a8}
+  textarea{width:100%;min-height:70px;background:var(--ink);border:2px solid var(--ink-line);color:#fff;border-radius:6px;padding:8px 12px;font:16px var(--f-body)}
   #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--paper-in);color:var(--type);
     font-weight:700;padding:12px 18px;border-radius:8px;max-width:calc(100% - 32px);box-shadow:0 6px 24px rgba(0,0,0,.35);display:none;z-index:9}
 
@@ -174,7 +194,8 @@ async function stats(){
   const neu = c.new||0, ent = c.entered||0, win = c.won||0;
   const first = neu ? `<b>${plural(neu,'new giveaway is','new giveaways are')}</b> waiting for you` : 'No new giveaways';
   const second = ent ? plural(ent,'entry is running','entries are running') : 'no entries yet';
-  $('#summary').innerHTML = `${first}, ${second}` + (win ? `, <b>${plural(win,'win','wins')}</b> so far.` : '.');
+  const daily = c.daily_due ? ` <b>${plural(c.daily_due,'daily giveaway','daily giveaways')}</b> to enter again today.` : '';
+  $('#summary').innerHTML = `${first}, ${second}` + (win ? `, <b>${plural(win,'win','wins')}</b> so far.` : '.') + daily;
   document.querySelectorAll('[data-c]').forEach(el => { const v = c[el.dataset.c]||0; el.textContent = v || ''; });
   return s;
 }
@@ -188,8 +209,15 @@ function chips(g){
   else out.push('<li class="chip">End date unknown</li>');
 
   out.push(g.entered_at
-    ? `<li class="chip go">Entered on ${fmtDay(g.entered_at)}</li>`
+    ? `<li class="chip go">Entered on ${fmtDay(g.entered_at)}${g.entries > 1 ? `, ${g.entries} times` : ''}</li>`
     : '<li class="chip">Not entered yet</li>');
+  if(g.daily){
+    const today_ = g.last_entry_at && new Date(g.last_entry_at*1000).toDateString() === new Date().toDateString();
+    out.push(g.status === 'entered' && !isEnded(g)
+      ? (today_ ? '<li class="chip go">Done for today</li>' : '<li class="chip warn">Daily: enter again today</li>')
+      : '<li class="chip">Daily giveaway</li>');
+  }
+  if(g.status === 'ignored') out.push('<li class="chip">You ignored this</li>');
 
   if(g.entered_at || g.status === 'won'){
     const res = {
@@ -210,19 +238,23 @@ function checks(g){
   return `<div class="checks">${good.length ? 'Found: ' + good.join('') : ''}${good.length && bad.length ? '. ' : ''}${bad.length ? 'Watch out: ' + bad.join('') : ''}</div>`;
 }
 
-function ticket(g){
+function ticket(g, compact=false){
   const url = esc(g.url_final || g.url);
   const open = `<a class="b main" href="${url}" target="_blank" rel="noopener" data-testid="open">Open giveaway</a>`;
-  const actions = {
+  let actions = {
     new: `${open}<button class="b" data-act="enter" data-id="${g.id}">Entered</button>
           <button class="b quiet" data-act="ignore" data-id="${g.id}">Ignore</button>`,
-    entered: `<button class="b" data-act="won" data-id="${g.id}">Won</button>
+    entered: `${g.daily && !isEnded(g) ? `${open}<button class="b" data-act="today" data-id="${g.id}">Done for today</button>` : ''}
+          <button class="b" data-act="won" data-id="${g.id}">Won</button>
           <button class="b" data-act="lost" data-id="${g.id}">Not won</button>
-          <button class="b quiet" data-act="unenter" data-id="${g.id}">Not entered after all</button>`,
+          <button class="b quiet" data-act="unenter" data-id="${g.id}">Not entered after all</button>
+          <button class="b quiet" data-act="${g.daily ? 'notdaily' : 'daily'}" data-id="${g.id}">${g.daily ? 'Not a daily giveaway' : 'Mark as daily'}</button>`,
     won: `<button class="b quiet" data-act="unwon" data-id="${g.id}">Not won after all</button>`,
     filtered: `${open}<button class="b" data-act="restore" data-id="${g.id}">Show anyway</button>`,
+    ignored: `${open}<button class="b" data-act="restore" data-id="${g.id}">Show again</button>`,
     expired: ''
   }[g.status] || '';
+  if(compact) actions = `${open}<button class="b" data-act="today" data-id="${g.id}">Done for today</button>`;
   const cls = g.status === 'won' || g.status === 'entered' ? 'in' : isEnded(g) || g.status === 'expired' ? 'off' : '';
   const stamp = g.status === 'won' ? '<div class="stamp won">Won</div>' : g.status === 'entered' ? '<div class="stamp">Entered</div>' : '';
   return `<article class="ticket ${cls}" id="g${g.id}" data-testid="ticket">
@@ -242,15 +274,31 @@ function ticket(g){
 
 const EMPTY = {
   new:['No new tickets right now','Add giveaway feeds under Setup, or paste a link above.'],
+  ignored:['',''],
   entered:['No entries yet','Open a new giveaway, enter it, then tap Entered.'],
   won:['Nothing won yet','As soon as a win mail arrives, the ticket shows up here.'],
-  expired:['Nothing expired',''], filtered:['Nothing filtered out','Dodgy giveaways land here automatically.']
+  expired:['Nothing expired',''], filtered:['Nothing filtered out','Dodgy giveaways and ones you ignored land here.']
 };
 
+async function detailsPanel(){
+  const p = await api('profile');
+  if(!p.length) return '';
+  return `<details class="panel" id="mydetails"><summary><h2>My details</h2></summary>
+    <p>For the Home Assistant app, where the bookmark doesn’t work: tap a field to copy it, then paste it into the form.</p>
+    <ul class="copylist">${p.map(f => `<li><button data-copy="${esc(f.value)}"><small>${esc(f.label)}</small>${esc(f.value)}</button></li>`).join('')}</ul>
+  </details>`;
+}
+
 async function showGiveaways(status){
-  const rows = await api('giveaways?status=' + status);
+  const [rows, daily, details] = await Promise.all([
+    api('giveaways?status=' + status),
+    status === 'new' ? api('daily') : Promise.resolve([]),
+    status === 'new' ? detailsPanel() : Promise.resolve('')]);
   let top = '';
-  if(status === 'new') top = `<div class="panel">
+  if(daily.length) top += `<h2 class="section-h">Enter again today</h2>
+      <p class="section-p">These giveaways take one entry per day. Enter, then tap Done for today.</p>
+      ${daily.map(g => ticket(g, true)).join('')}<h2 class="section-h">New giveaways</h2>`;
+  if(status === 'new') top += details + `<div class="panel">
       <h2>Check a link yourself</h2>
       <form class="row" id="addform"><input type="url" id="addurl" required placeholder="https://… giveaway page" aria-label="Giveaway link">
       <button class="pb main" type="submit">Check</button></form>
@@ -258,7 +306,7 @@ async function showGiveaways(status){
   if(status === 'entered') top = `<div class="row top">
       <button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div>`;
   const [h, p] = EMPTY[status];
-  $('#main').innerHTML = top + (rows.length ? rows.map(ticket).join('') : `<div class="empty"><strong>${h}</strong>${p}</div>`);
+  $('#main').innerHTML = top + (rows.length ? rows.map(g => ticket(g)).join('') : `<div class="empty"><strong>${h}</strong>${p}</div>`);
   const f = $('#addform'); if(f) f.onsubmit = addUrl;
 }
 
@@ -274,6 +322,14 @@ async function addUrl(e){
 
 async function act(btn){
   const id = btn.dataset.id, a = btn.dataset.act, card = $('#g'+id);
+  if(a === 'today'){
+    await api(`giveaways/${id}/entered-today`, {method:'POST'});
+    toast('Done for today'); render(); return stats();
+  }
+  if(a === 'daily' || a === 'notdaily'){
+    await api(`giveaways/${id}/daily`, {method:'POST', body:JSON.stringify({daily: a === 'daily'})});
+    toast(a === 'daily' ? 'Marked as daily giveaway' : 'No longer a daily giveaway'); return render();
+  }
   if(a === 'lost'){
     await api(`giveaways/${id}/result`, {method:'POST', body:JSON.stringify({result:'not won'})});
     toast('Marked as not won'); return render();
@@ -314,6 +370,18 @@ async function showSetup(){
   const st = k => { const x = s.state[k]; return `${fmtTs(x.last)}${x.error ? ` <span class="err">Error: ${esc(x.error)}</span>` : ''}`; };
   $('#main').innerHTML = `
   ${s.profile_missing.length ? `<div class="panel alert"><h2>Your details are missing</h2><p>Add these in the add-on’s Configuration tab: <b>${s.profile_missing.join(', ')}</b>. Then restart the add-on.</p></div>` : ''}
+  <div class="panel" id="feeds"><h2>Giveaway sources</h2>
+    <p>The add-on checks these RSS feeds every few hours. The easiest source is a Google Alert:
+      create one at <a href="https://www.google.com/alerts?q=%22Gewinnspiel%22+%22Teilnahmeschluss%22" target="_blank" rel="noopener">google.com/alerts</a>,
+      set “Deliver to” to <b>RSS feed</b>, then paste the feed link here.</p>
+    <form class="row" id="feedform"><input type="url" id="feedurl" required placeholder="https://… feed link" aria-label="Feed link">
+      <button class="pb main" type="submit">Add feed</button></form>
+    <p id="feedmsg" role="status"></p>
+    <ul class="flist" id="feedlist"></ul></div>
+  <div class="panel"><h2>Inbox</h2>
+    <p>${s.imap ? 'Your contest inbox is set up. The spam folder is found and checked automatically.' : '<span class="err">Not set up yet.</span> Add imap_server, imap_user and imap_password in the Configuration tab. Gmail needs an app password.'}</p>
+    <div class="row"><button class="pb" id="imaptest">Test connection</button></div>
+    <p id="imapmsg" role="status"></p></div>
   <div class="panel"><h2>Set up the Fill in bookmark</h2>
     <p>The bookmark types your name, address and email into the giveaway form. It <b>never</b> submits anything. You solve the captcha, accept the terms and submit yourself.</p>
     <a class="bm" href="${href}" id="bm" data-testid="bookmarklet">Fill in</a>
@@ -325,16 +393,49 @@ async function showSetup(){
     <div class="row"><button class="pb" id="cpy">Copy code</button></div>
     <p>If you change your details: restart the add-on and create the bookmark again.</p></div>
   <div class="panel"><h2>Automatic checks</h2>
-    <p>Giveaway search (${plural(s.feeds,'feed','feeds')}), last run: ${st('search')}</p>
+    <p>Giveaway search, last run: ${st('search')}</p>
     <p>End dates, last run: ${st('recheck')}</p>
     <p>Inbox (${s.imap ? 'set up' : '<span class="err">not set up yet</span>'}), last run: ${st('mail')}</p>
     <div class="row"><button class="pb" data-run="search">Search now</button><button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div></div>
+  <div class="panel"><h2>Blocked words</h2>
+    <p>Giveaways with one of these words in the title are filtered out. Separate them with commas.</p>
+    <textarea id="blocked" aria-label="Blocked words" placeholder="e.g. Kreuzfahrt, Lotto, Casino"></textarea>
+    <div class="row"><button class="pb" id="saveblocked">Save blocked words</button></div></div>
   <div class="panel"><h2>Stay safe</h2>
-    <p>Use a separate email address just for giveaways, and add its spam folder under <code>imap_folders</code> (GMX: <code>Spamverdacht</code>, Gmail: <code>[Gmail]/Spam</code>).</p>
+    <p>Use a separate email address just for giveaways. Its spam folder is checked too, because win mails often land there.</p>
     <p>Real prizes never cost money. Anyone asking for fees, shipping costs or bank details is running a scam.</p>
     <p>Leave partner marketing boxes unticked, otherwise your address gets passed on. Only give your phone number when it’s required.</p></div>`;
+  loadFeeds();
+  const bw = await api('blocked-words');
+  $('#blocked').value = bw.from_ui.join(', ');
+  if(bw.from_config.length) $('#blocked').placeholder = 'Also from Configuration: ' + bw.from_config.join(', ');
+  $('#saveblocked').onclick = async () => {
+    await api('blocked-words', {method:'POST', body:JSON.stringify({words: $('#blocked').value.split(',')})});
+    toast('Blocked words saved');
+  };
+  $('#feedform').onsubmit = async e => {
+    e.preventDefault();
+    const url = $('#feedurl').value.trim(); $('#feedmsg').textContent = 'Checking the feed …'; $('#feedmsg').className = '';
+    const r = await api('feeds', {method:'POST', body:JSON.stringify({url})});
+    $('#feedmsg').textContent = r.ok ? `Added. ${r.message}` : r.message;
+    $('#feedmsg').className = r.ok ? 'ok' : 'err';
+    if(r.ok){ $('#feedurl').value = ''; loadFeeds(); }
+  };
+  $('#imaptest').onclick = async () => {
+    const m = $('#imapmsg'); m.className = ''; m.textContent = 'Connecting …';
+    const r = await api('imap/test');
+    if(r.ok){ m.className = 'ok'; m.textContent = `Connected. Checking: ${r.checked.join(', ')}.` + (r.spam.length ? '' : ' No spam folder found, add it under imap_folders.'); }
+    else { m.className = 'err'; m.textContent = r.error; }
+  };
   $('#bm').onclick = e => { e.preventDefault(); toast('Don’t tap it here. Drag the button to your bookmarks bar.'); };
   $('#cpy').onclick = async () => { try { await navigator.clipboard.writeText(href); toast('Code copied'); } catch { prompt('Copy the code:', href); } };
+}
+
+async function loadFeeds(){
+  const f = await api('feeds');
+  const rows = f.from_config.map(u => `<li><span>${esc(u)}</span><span class="src">from Configuration</span></li>`)
+    .concat(f.from_ui.map(u => `<li><span>${esc(u)}</span><button class="linkbtn" data-delfeed="${esc(u)}">Remove</button></li>`));
+  $('#feedlist').innerHTML = rows.join('') || '<li><span>No feeds yet. Without feeds, only links you paste yourself are checked.</span></li>';
 }
 
 async function runNow(job){
@@ -354,7 +455,11 @@ $('#nav').onclick = e => {
   document.querySelectorAll('#nav button').forEach(x => x.setAttribute('aria-selected', x === b));
   tab = b.dataset.t; render();
 };
-$('#main').addEventListener('click', e => {
+$('#main').addEventListener('click', async e => {
+  const c = e.target.closest('[data-copy]');
+  if(c){ try { await navigator.clipboard.writeText(c.dataset.copy); c.classList.add('done'); toast('Copied: ' + c.dataset.copy); } catch { prompt('Copy:', c.dataset.copy); } return; }
+  const d = e.target.closest('[data-delfeed]');
+  if(d){ await api('feeds', {method:'DELETE', body:JSON.stringify({url:d.dataset.delfeed})}); toast('Feed removed'); return loadFeeds(); }
   const a = e.target.closest('[data-act]'); if(a) return act(a);
   const r = e.target.closest('[data-run]'); if(r) return runNow(r.dataset.run);
 });

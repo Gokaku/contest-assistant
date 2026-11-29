@@ -117,3 +117,92 @@ def test_bookmarklet_fills_but_never_submits(page, app_url, site):
     assert page.url.endswith("/good.html")            # nothing submitted
     expect(page.get_by_text("fields filled")).to_be_visible()
     page.screenshot(path=SHOTS / "6_bookmarklet.png", full_page=True)
+
+
+# --- 1.1.0 ---------------------------------------------------------------------
+
+@pytest.fixture
+def cpage(browser):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, locale="en-GB",
+                              permissions=["clipboard-read", "clipboard-write"])
+    pg = ctx.new_page()
+    yield pg
+    ctx.close()
+
+
+def test_daily_section_and_done_for_today(page, app_url, env):
+    db = sqlite3.connect(env["DB_PATH"])
+    db.execute("INSERT INTO giveaways(url,url_final,title,domain,status,score,active,ends,entered_at,last_entry_at,"
+               "entries,daily,found_at) VALUES('https://d.de/a','https://d.de/a','Adventskalender Tür 1','www.d.de',"
+               "'entered',85,'running','2026-12-24',1764000000,1764000000,3,1,1)")
+    db.commit()
+    db.close()
+    page.goto(app_url)
+    expect(page.get_by_role("heading", name="Enter again today")).to_be_visible()
+    t = page.get_by_test_id("ticket").filter(has_text="Adventskalender")
+    expect(t).to_contain_text("Daily: enter again today")
+    expect(t).to_contain_text("3 times")
+    expect(page.locator("#summary")).to_contain_text("1 daily giveaway")
+    page.screenshot(path=SHOTS / "7_daily.png", full_page=True)
+    t.get_by_role("button", name="Done for today").click()
+    expect(page.get_by_role("heading", name="Enter again today")).to_have_count(0)
+    page.get_by_role("tab", name="Entered").click()
+    expect(page.get_by_test_id("ticket").filter(has_text="Adventskalender")).to_contain_text("Done for today")
+
+
+def test_my_details_copy(cpage, app_url):
+    cpage.goto(app_url)
+    cpage.get_by_text("My details").click()
+    cpage.get_by_role("button", name="Postal code 12345").click()
+    assert cpage.evaluate("navigator.clipboard.readText()") == "12345"
+    expect(cpage.locator("#toast")).to_contain_text("Copied: 12345")
+    cpage.screenshot(path=SHOTS / "8_details.png", full_page=True)
+
+
+def test_feed_add_validate_remove(page, app_url, site):
+    page.goto(app_url)
+    page.get_by_role("tab", name="Setup").click()
+    page.get_by_label("Feed link").fill(f"{site}/good.html")
+    page.get_by_role("button", name="Add feed").click()
+    expect(page.locator("#feedmsg")).to_have_text("This link isn't an RSS or Atom feed")
+    page.get_by_label("Feed link").fill(f"{site}/feed.xml")
+    page.get_by_role("button", name="Add feed").click()
+    expect(page.locator("#feedmsg")).to_contain_text("Added. Test-Gewinnspiele: 1 entries")
+    expect(page.locator("#feedlist")).to_contain_text("feed.xml")
+    page.screenshot(path=SHOTS / "9_setup_feeds.png", full_page=True)
+    page.locator("#feedlist").get_by_role("button", name="Remove").click()
+    expect(page.locator("#feedlist")).not_to_contain_text("feed.xml")
+
+
+def test_imap_test_without_setup(page, app_url):
+    page.goto(app_url)
+    page.get_by_role("tab", name="Setup").click()
+    page.get_by_role("button", name="Test connection").click()
+    expect(page.locator("#imapmsg")).to_contain_text("Fill in imap_server")
+
+
+def test_blocked_words_saved(page, app_url):
+    page.goto(app_url)
+    page.get_by_role("tab", name="Setup").click()
+    page.get_by_label("Blocked words").fill("Casino, Lotto")
+    page.get_by_role("button", name="Save blocked words").click()
+    expect(page.locator("#toast")).to_have_text("Blocked words saved")
+    page.reload()
+    page.get_by_role("tab", name="Setup").click()
+    expect(page.get_by_label("Blocked words")).to_have_value("Casino, Lotto")
+
+
+def test_ignored_can_be_restored(page, app_url, site, workdir):
+    (workdir / "sites" / "ign.html").write_text(
+        (workdir / "sites" / "good.html").read_text().replace("E-Bike", "Toaster"))
+    import requests
+    requests.post(app_url + "api/giveaways", json={"url": f"{site}/ign.html"}, timeout=30)
+    page.goto(app_url)
+    page.get_by_test_id("ticket").filter(has_text="Toaster").get_by_role("button", name="Ignore").click()
+    expect(page.get_by_test_id("ticket").filter(has_text="Toaster")).to_have_count(0, timeout=3000)
+    page.get_by_role("tab", name="Filtered out").click()
+    t = page.get_by_test_id("ticket").filter(has_text="Toaster")
+    expect(t).to_contain_text("You ignored this")
+    t.get_by_role("button", name="Show again").click()
+    page.get_by_role("tab", name="New").click()
+    expect(page.get_by_test_id("ticket").filter(has_text="Toaster")).to_be_visible()
