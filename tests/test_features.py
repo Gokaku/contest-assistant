@@ -156,3 +156,18 @@ def test_prune_keeps_entered(m):
     assert not m.store.q("SELECT 1 AS x FROM giveaways WHERE url='https://old/1'")
     assert m.store.q("SELECT 1 AS x FROM giveaways WHERE url='https://old/2'")
     assert not m.store.q("SELECT 1 AS x FROM mails WHERE uid='old-other'")
+
+
+@pytest.mark.parametrize("raw,iso", [("17.09.2000", "2000-09-17"), ("1.2.1999", "1999-02-01"), ("2000-09-17", "2000-09-17")])
+def test_birth_date_formats(m, raw, iso):
+    assert m.config.normalize_date(raw) == iso
+
+
+def test_schema_accepts_german_date():
+    import re as _re
+    import yaml
+    cfg = yaml.safe_load((APP.parent / "config.yaml").read_text())
+    pat = _re.search(r"match\((.*)\)\?$", cfg["schema"]["birth_date"])[1]
+    for ok in ("17.09.2000", "2000-09-17", ""):
+        assert _re.fullmatch(pat, ok)
+    assert not _re.fullmatch(pat, "17/09/2000")

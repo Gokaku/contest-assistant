@@ -1,5 +1,5 @@
 name: Contest Assistant
-version: "1.1.0"
+version: "1.1.1"
 slug: contest_assistant
 description: Finds legit giveaways, pre-fills entry forms and watches your inbox for wins.
 url: https://github.com/Gokaku/contest-assistant
@@ -51,7 +51,7 @@ schema:
   city: str?
   country: str?
   phone: str?
-  birth_date: match(^(\d{4}-\d{2}-\d{2})?$)?
+  birth_date: match(^(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})?$)?
   imap_server: str?
   imap_port: port
   imap_user: str?

@@ -1,16 +1,27 @@
 import json
 import os
+import re
 
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
+
+
+def normalize_date(v):
+    """Accepts 2000-09-17 and 17.09.2000, returns 2000-09-17."""
+    v = (v or "").strip()
+    m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", v)
+    return f"{m[3]}-{int(m[2]):02d}-{int(m[1]):02d}" if m else v
 
 
 def options():
     """The add-on options from the Configuration tab."""
     try:
         with open(OPTIONS_PATH, encoding="utf-8") as f:
-            return json.load(f)
+            cfg = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
+    if cfg.get("birth_date"):
+        cfg["birth_date"] = normalize_date(cfg["birth_date"])
+    return cfg
 
 
 def _merge(a, b):

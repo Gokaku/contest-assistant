@@ -26,7 +26,7 @@ configuration:
     description: Am besten leer lassen, nur wenn Formulare es verlangen.
   birth_date:
     name: Geburtsdatum
-    description: Format JJJJ-MM-TT
+    description: z. B. 17.09.2000 oder 2000-09-17
   imap_server:
     name: IMAP-Server
     description: 'Gmail: imap.gmail.com, GMX: imap.gmx.net, web.de: imap.web.de'

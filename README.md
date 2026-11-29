@@ -29,7 +29,7 @@ The detection is tuned for German giveaways and mails and also understands Engli
 
 | Option | What it's for |
 |---|---|
-| `salutation` … `birth_date` | Your details for filling in forms. Use the salutation the forms expect (e.g. `Herr`/`Frau`). Birth date as `YYYY-MM-DD`. Best leave `phone` empty. |
+| `salutation` … `birth_date` | Your details for filling in forms. Use the salutation the forms expect (e.g. `Herr`/`Frau`). Birth date as `17.09.2000` or `2000-09-17`. Best leave `phone` empty. |
 | `email` | Ideally a **separate address just for giveaways**. |
 | `imap_server`, `imap_port`, `imap_user`, `imap_password` | Login for that inbox. GMX: `imap.gmx.net`, web.de: `imap.web.de`, Gmail: `imap.gmail.com` (with an app password). |
 | `imap_folders` | Folders to check. `INBOX` is enough. |

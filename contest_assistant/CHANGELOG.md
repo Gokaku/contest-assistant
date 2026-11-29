@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Birth date also accepts the German format, e.g. `17.09.2000`.
+
 ## 1.1.0
 
 - Manage giveaway feeds and blocked words right in the add-on (Setup tab), with a check that the feed works.
