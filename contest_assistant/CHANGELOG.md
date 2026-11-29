@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.1 – follow-up review
+
+**Install the auto-fill script again from Setup** (also if you just did it for 1.6.0).
+
+- A validly signed mail only proves the sender's own domain. Anyone can have a signed Gmail address, so only mails from the giveaway's own domain can now mark a win, set "not won" or touch tickets you ignored. Free-mail addresses are never listed as newsletter senders (they aren't one sender).
+- Before filling your address or phone, the browser asks with the real site name. A page can draw over the add-on's bar, but not over the browser's own dialog.
+- The time limit now also covers servers that send their headers slowly, and the one-click unsubscribe has the same size and time limits as every other request.
+
 ## 1.6.0 – big security review
 
 **Install the auto-fill script again from Setup after updating.** In Tampermonkey the script must run isolated from the page (Firefox does this by default); in page mode it no longer fills anything automatically.

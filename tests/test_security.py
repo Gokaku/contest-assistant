@@ -79,7 +79,7 @@ def test_redirect_into_lan_blocked(strict, monkeypatch):
     class Resp:
         status_code, headers = 302, {"Location": "http://router.example/admin"}
         def close(self): pass
-    monkeypatch.setattr(strict.requests.Session, "get", lambda *a, **k: Resp())
+    monkeypatch.setattr(strict.requests.Session, "request", lambda *a, **k: Resp())
     with pytest.raises(strict.BlockedURL):
         strict.get("http://public.example/giveaway")
 
@@ -93,7 +93,7 @@ def test_huge_page_is_capped(strict, monkeypatch):
             while True:
                 yield b"x" * n
         def close(self): pass
-    monkeypatch.setattr(strict.requests.Session, "get", lambda *a, **k: Resp())
+    monkeypatch.setattr(strict.requests.Session, "request", lambda *a, **k: Resp())
     r = strict.get("http://public.example/", max_bytes=100_000)
     assert len(r._content) == 100_000
 
@@ -443,3 +443,60 @@ def test_diagnostics_masks_spellings_and_phone(app_url, env, workdir):
     finally:
         Path(env["OPTIONS_PATH"]).write_text(json.dumps(opts))
     assert "Mueller" not in text and "2345 678" not in text and "[you]" in text
+
+
+def test_signed_gmail_account_cant_change_results(mw):
+    """Anyone can have a validly signed Gmail address – that proves the account, not the organizer."""
+    store, mailwatch, sent = mw
+    gid = _giveaway(store, "garten-shop.de", "Rasenmäher")
+    _feed(mailwatch, "g1", _mail("Garten Shop <gartenshop.team@gmail.com>", "Leider nicht gewonnen",
+                                 "Leider haben Sie nicht gewonnen. https://www.garten-shop.de/gs"))
+    assert store.q("SELECT result FROM giveaways WHERE id=?", (gid,), one=True)["result"] in (None, "open")
+    _feed(mailwatch, "g2", _mail("Garten Shop <gartenshop.team@gmail.com>", "Sie haben gewonnen!",
+                                 "Glückwunsch! https://www.garten-shop.de/gs"))
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "entered"
+    assert "NOT verified" in sent[-1][0]
+    ign = store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,found_at) VALUES"
+                  "('https://www.deko-shop.de/gs','https://www.deko-shop.de/gs','Deko','www.deko-shop.de','ignored',80,1)")
+    _feed(mailwatch, "g3", _mail("Deko <deko.gewinn@gmail.com>", "Vielen Dank für Ihre Teilnahme",
+                                 "Viel Glück! https://www.deko-shop.de/gs"))
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (ign,), one=True)["status"] == "ignored"
+
+
+def test_freemail_is_not_a_newsletter_sender(mw):
+    store, mailwatch, _ = mw
+    m = _mail("Promo <promo.mailer@gmail.com>", "Newsletter", "Angebote")
+    m["List-Unsubscribe"] = "<https://tracker.example/u>"
+    m["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    _feed(mailwatch, "g4", m)
+    assert store.q("SELECT * FROM senders WHERE domain='gmail.com'", one=True) is None
+
+
+def test_unsubscribe_post_is_size_and_time_limited(monkeypatch):
+    import threading
+    monkeypatch.setenv("ALLOW_PRIVATE_FETCH", "1")
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    import net
+    net = importlib.reload(net)
+    monkeypatch.setattr(net, "MAX_SECONDS", 2)
+    monkeypatch.setattr(net, "ALLOWED_PORTS", set(range(1, 65536)))
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+
+    def slow_headers():
+        c, _ = srv.accept()
+        c.recv(4096)
+        for _ in range(20):
+            time.sleep(0.4)
+            try:
+                c.sendall(b"H")
+            except OSError:
+                return
+    threading.Thread(target=slow_headers, daemon=True).start()
+    t = time.time()
+    with pytest.raises(requests.Timeout):
+        net.post(f"http://127.0.0.1:{srv.getsockname()[1]}/", {"List-Unsubscribe": "One-Click"}, timeout=1)
+    assert time.time() - t < 5
+    monkeypatch.delenv("ALLOW_PRIVATE_FETCH")
+    importlib.reload(net)

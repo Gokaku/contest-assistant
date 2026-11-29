@@ -72,7 +72,10 @@ def _guarded_create_connection(address, *args, **kwargs):
         except BlockedURL as e:
             _guard.blocked = e          # urllib3 wraps errors raised here; net.get re-raises the original
             raise
-    return _orig_create_connection(address, *args, **kwargs)
+    sock = _orig_create_connection(address, *args, **kwargs)
+    if getattr(_guard, "on", False) and getattr(_guard, "socks", None) is not None:
+        _guard.socks.append(sock)       # so the watchdog can cut it off
+    return sock
 
 
 _u3c.create_connection = _guarded_create_connection
@@ -101,6 +104,61 @@ def check(url):
     _public_ips(host, p.port or (443 if p.scheme == "https" else 80))
 
 
+def _send(sess, method, url, deadline, max_bytes, timeout, **kw):
+    """One request without redirects. A watchdog cuts the connection when the total time is up – readers wait
+    for whole lines and blocks, so a server sending one byte per second (headers or body) would never hit the
+    per-read timeout."""
+    check(url)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise requests.Timeout("Took too long")
+    timed_out = threading.Event()
+    socks = []
+
+    def _kill():
+        timed_out.set()
+        for sk in socks:
+            try:
+                sk.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+    dog = threading.Timer(left, _kill)
+    dog.daemon = True
+    _guard.on, _guard.blocked, _guard.socks = True, None, socks
+    dog.start()
+    r = None
+    try:
+        try:
+            r = sess.request(method, url, timeout=(min(timeout, left), min(timeout, left)),
+                             allow_redirects=False, stream=True, **kw)
+        except requests.ConnectionError:
+            if _guard.blocked:
+                raise _guard.blocked from None
+            raise
+        finally:
+            _guard.on, _guard.socks = False, None
+        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+            return r
+        body = bytearray()
+        for chunk in r.iter_content(65536):
+            body += chunk
+            if len(body) > max_bytes:
+                break
+        r._content = bytes(body[:max_bytes])
+        r._content_consumed = True
+        return r
+    except Exception:  # noqa: BLE001
+        if timed_out.is_set():
+            raise requests.Timeout("Took too long") from None
+        raise
+    finally:
+        dog.cancel()
+        if r is not None:
+            r.close()
+        if timed_out.is_set():
+            raise requests.Timeout("Took too long")
+
+
 def get(url, headers=None, timeout=15, max_bytes=MAX_BYTES):
     """Like requests.get, but checks every redirect hop, pins the checked address, caps the body size
     and the total time."""
@@ -108,73 +166,17 @@ def get(url, headers=None, timeout=15, max_bytes=MAX_BYTES):
     with requests.Session() as sess:
         sess.trust_env = False            # no proxies or .netrc from the environment for untrusted URLs
         for _ in range(MAX_REDIRECTS + 1):
-            check(url)
-            _guard.on, _guard.blocked = True, None
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise requests.Timeout("Took too long")
-            try:
-                r = sess.get(url, headers=headers, timeout=(min(timeout, left), min(timeout, left)),
-                             allow_redirects=False, stream=True)
-            except requests.ConnectionError:
-                if _guard.blocked:
-                    raise _guard.blocked from None
-                raise
-            finally:
-                _guard.on = False
+            r = _send(sess, "GET", url, deadline, max_bytes, timeout, headers=headers)
             if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
-                nxt = urljoin(url, r.headers["Location"])
-                r.close()
-                url = nxt
+                url = urljoin(url, r.headers["Location"])
                 continue
-            body = bytearray()
-            # a reader waits for whole blocks, so a server sending one byte per second would never hit the
-            # per-read timeout – a watchdog closes the connection when the total time is up
-            timed_out = threading.Event()
-
-            def _kill(resp=r):
-                timed_out.set()
-                try:
-                    resp.raw._fp.fp.raw._sock.shutdown(2)
-                except Exception:  # noqa: BLE001
-                    pass
-                resp.close()
-            dog = threading.Timer(max(0.1, deadline - time.monotonic()), _kill)
-            dog.daemon = True
-            dog.start()
-            try:
-                for chunk in r.iter_content(65536):
-                    body += chunk
-                    if len(body) > max_bytes:
-                        break
-            except Exception:  # noqa: BLE001
-                if timed_out.is_set():
-                    raise requests.Timeout("Took too long") from None
-                raise
-            finally:
-                dog.cancel()
-                r.close()
-            if timed_out.is_set():
-                raise requests.Timeout("Took too long")
-            r._content = bytes(body[:max_bytes])
-            r._content_consumed = True
             return r
     raise requests.TooManyRedirects(f"More than {MAX_REDIRECTS} redirects")
 
 
 def post(url, data, headers=None, timeout=15):
     """A single POST (no redirects followed) with the same checks as get(). Used for one-click unsubscribe."""
-    check(url)
     with requests.Session() as sess:
         sess.trust_env = False
-        _guard.on, _guard.blocked = True, None
-        try:
-            r = sess.post(url, data=data, headers=headers, timeout=timeout, allow_redirects=False)
-        except requests.ConnectionError:
-            if _guard.blocked:
-                raise _guard.blocked from None
-            raise
-        finally:
-            _guard.on = False
-    r._content = r.content[:100_000]
-    return r
+        return _send(sess, "POST", url, time.monotonic() + MAX_SECONDS, 100_000, timeout, data=data,
+                     headers=headers)

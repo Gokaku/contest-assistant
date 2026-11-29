@@ -98,6 +98,8 @@ def tm_page(browser):
     ctx = browser.new_context(viewport={"width": 390, "height": 844})
     ctx.add_init_script(GM_STUBS + script(phone="0151 2345678"))
     pg = ctx.new_page()
+    pg.asked = []
+    pg.on("dialog", lambda d: (pg.asked.append(d.message), d.accept()))
     yield pg
     ctx.close()
 
@@ -164,6 +166,20 @@ def test_address_only_after_tap(tm_page, site):
     assert v("[name=geburtsdatum]") == ""
     tm_page.get_by_role("button", name="Fill phone & birth date (required fields only)").click()
     assert v("[name=geburtsdatum]") != "" and v("[name=telefon]") == ""
+    assert len(tm_page.asked) == 2 and all("127.0.0.1" in a for a in tm_page.asked)   # browser asked each time
+
+
+def test_saying_no_in_the_browser_dialog_fills_nothing(browser, site):
+    ctx = browser.new_context()
+    ctx.add_init_script(GM_STUBS + script())
+    pg = ctx.new_page()
+    pg.on("dialog", lambda d: d.dismiss())
+    pg.goto(f"{site}/address.html{mark(78)}")
+    expect(bar(pg)).to_contain_text("Filled:")
+    pg.get_by_role("button", name="Fill address").click()
+    pg.wait_for_timeout(300)
+    assert pg.input_value("[name=strasse]") == "" and pg.input_value("[name=vorname]") == "Max"
+    ctx.close()
 
 
 def test_no_auto_fill_in_page_mode(browser, site):

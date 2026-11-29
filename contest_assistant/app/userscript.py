@@ -23,7 +23,7 @@ import re
 
 from fill_js import BAR_FN, FILL_FN, profile_json
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$|^\[[0-9A-Fa-f:]+\]$")
 
 TEMPLATE = r"""// ==UserScript==
@@ -161,12 +161,17 @@ function watchSubmit(id){
 
 // --- filling --------------------------------------------------------------------------
 function fillStep(allow){var n=caFill(P,allow);addFilled();filled+=n;return n;}
+// The page can draw over our bar ("Continue" on top of "Fill address"), but not over the browser's own
+// dialog – so address and phone are only filled after the browser asks with the real site name.
+var ASK=window.confirm;
+function sure(what){return ASK.call(window,'Contest Assistant: fill your '+what+' into\n\n'+location.hostname+'\n\nOnly if you trust this giveaway.');}
 function offerMore(){
   var kinds=caFill.kinds?caFill.kinds.slice():[];
   caBar((filled?'✓ Filled: '+kinds.join(', ')+'. ':'')+'Tick the boxes yourself, solve the captcha, then submit.',
-    [{label:'Fill address',run:function(){var n=fillStep({address:1});
+    [{label:'Fill address',run:function(){if(!sure('address'))return;var n=fillStep({address:1});
         caBar(n?'✓ Address filled. Check it, then submit.':'No empty address fields found.',
           [{label:'Fill phone & birth date (required fields only)',run:function(){
+             if(!sure('phone number and birth date'))return;
              var m=fillStep({personal:1});caBar(m?'✓ Filled. Check everything, then submit.':'No required phone or birth date fields.');}}]);}},
      {label:'Close',run:function(){if(caBarHost){caBarHost.remove();caBarHost=null;}}}]);
 }
@@ -193,7 +198,7 @@ function start(fresh){tabGet(function(tab){
     else if(ok)caBar('Contest Assistant: auto-fill is off because the script runs in page mode. Use Firefox with Tampermonkey, or the bookmark.');
   });
   GM_registerMenuCommand('Fill in this form',function(){
-    if(!(ok&&iso)&&!confirm('Fill your details into '+location.hostname+'?\nOnly do this on giveaways you trust.'))return;
+    if(!sure('name, email and address'))return;
     var n=fillStep({core:1,address:1});
     caBar(n?('✓ Filled: '+caFill.kinds.join(', ')+'. Tick the boxes yourself, solve the captcha, then submit.'):'No matching empty fields found.');
     if(n)watchSubmit(ok?own(ca,'id'):null);

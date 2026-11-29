@@ -138,7 +138,15 @@ def classify(sender_addr, subject, text, links, raw=None):
     statuses = ("entered", "won", "new", "filtered", "ignored") if kind in ("confirmation", "entry") and verified \
         else ("entered", "won", "new")
     giveaway = match_giveaway(sender_addr, subject, text, links, statuses) if kind != "other" else None
+    if giveaway and giveaway.get("status") in ("filtered", "ignored") and not from_giveaway(sender_addr, giveaway):
+        giveaway = match_giveaway(sender_addr, subject, text, links, ("entered", "won", "new"))
     return kind, flags, giveaway, verified
+
+
+def from_giveaway(addr, gw):
+    """The mail comes from the giveaway's own domain (not a free-mail account that merely links to it)."""
+    dom = base_domain((addr or "").rsplit("@", 1)[-1])
+    return bool(gw) and dom not in FREEMAIL and dom == base_domain(gw.get("domain"))
 
 
 def match_giveaway(sender_addr, subject, text, links, statuses=("entered", "won", "new")):
@@ -229,6 +237,8 @@ def record_sender(name, addr, msg, verified):
     if not (http or mailto) or "@" not in (addr or ""):
         return
     dom = base_domain(addr.rsplit("@", 1)[1])
+    if dom in FREEMAIL:
+        return      # gmail.com & co. aren't one sender – every account holder could change "their" links
     gid = None
     for g in store.q("SELECT id, domain FROM giveaways WHERE status IN ('entered','won','expired','new','ignored','filtered') "
                      "ORDER BY CASE status WHEN 'entered' THEN 0 WHEN 'won' THEN 1 ELSE 2 END"):
@@ -260,6 +270,9 @@ def handle(key, msg, raw=None):
     kind, flags, gw, verified = classify(addr or "", subject, text, links, raw=raw)
     if not verified and kind == "other" and msg.get("List-Unsubscribe"):
         verified = sender_verified(raw, addr)          # only needed for newsletter one-click
+    # verified = really from that domain; own = really from the giveaway's organizer. Anyone can get a
+    # validly signed Gmail address, so only `own` may change a ticket's result.
+    own = verified and from_giveaway(addr, gw)
     record_sender(name, addr, msg, verified)
     snippet = re.sub(r"\s+", " ", text)[:300] if kind != "other" else ""
     store.x(
@@ -270,15 +283,14 @@ def handle(key, msg, raw=None):
     )
     # only a verified mail from the giveaway's own domain may mark a ticket as won – anyone can write
     # "you won" and link to a real giveaway, and the add-on must not lend such a mail credibility
-    win_ok = gw and kind == "win" and verified and \
-        base_domain(addr.rsplit("@", 1)[-1]) == base_domain(gw.get("domain"))
+    win_ok = gw and kind == "win" and own
     if win_ok:
         store.x("UPDATE giveaways SET status='won', result='win reported', result_at=? WHERE id=?",
                 (time.time(), gw["id"]))
     elif gw and kind in ("confirmation", "entry"):
         # a confirmation or thank-you mail proves you entered – no need to tap "Entered" yourself
         store.mark_entered(gw["id"])
-    elif gw and kind == "lost" and verified:
+    elif gw and kind == "lost" and own:
         store.x("UPDATE giveaways SET result='not won', result_at=? WHERE id=? AND result='open'",
                 (time.time(), gw["id"]))
     # text from the mail goes in on one line each, so a subject can't fake extra lines like "(sender verified)";
@@ -289,7 +301,7 @@ def handle(key, msg, raw=None):
             notify.send("🎉 Win – sender verified", f"{subj}\nFrom: {sender}\nGiveaway: {notify.one_line(gw['title'])}",
                         tag="win")
         else:
-            notify.send("❓ Possible win – sender NOT verified",
+            notify.send("❓ Possible win – sender NOT verified as the organizer",
                         f"{subj}\nFrom: {sender}\nCheck carefully before you reply or click anything.", tag="win")
     elif kind == "suspicious":
         notify.send("⚠️ Probably a scam", f"{subj}\nFrom: {sender}\nWarning signs: {', '.join(flags)}\n"
