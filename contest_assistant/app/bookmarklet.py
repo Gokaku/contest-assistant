@@ -28,7 +28,7 @@ function setV(el,v){
  var proto=el.tagName==='SELECT'?HTMLSelectElement.prototype:el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
  Object.getOwnPropertyDescriptor(proto,'value').set.call(el,v);
  el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
- el.style.outline='2px solid #22c55e';n++;}
+ el.style.outline='2px solid #2F6BFF';n++;}
 function val(k,el){
  if(k==='street_nr')return [P.street,P.house_number].filter(Boolean).join(' ');
  if(k==='name')return [P.first_name,P.last_name].filter(Boolean).join(' ');
@@ -51,7 +51,7 @@ doc.querySelectorAll('input,select,textarea').forEach(function(el){
 });
 var b=doc.createElement('div');
 b.textContent='✅ '+n+' fields filled. Check them, solve the captcha, accept the terms yourself, then submit.';
-b.style.cssText='position:fixed;z-index:2147483647;left:12px;right:12px;bottom:12px;padding:12px 16px;background:#111827;color:#fff;font:15px/1.4 system-ui,sans-serif;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4)';
+b.style.cssText='position:fixed;z-index:2147483647;left:12px;right:12px;bottom:12px;padding:14px 18px;background:#1C1C1E;color:#fff;font:600 15px/1.4 Manrope,Inter,system-ui,sans-serif;border-radius:16px';
 doc.body.appendChild(b);setTimeout(function(){b.remove();},7000);
 })();"""
 

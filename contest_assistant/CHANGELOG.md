@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- New look in the Onyx design language: matt black, Manrope, capsule controls, blue for actions and times, green for wins, yellow for warnings, glass summary with your numbers at the top.
+- One highlighted value per ticket; states always shown as text too.
+- Fill in bookmark message and field highlight in Onyx colours.
+
 ## 1.1.1
 
 - Birth date also accepts the German format, e.g. `17.09.2000`.

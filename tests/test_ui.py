@@ -39,7 +39,8 @@ def test_new_shows_tickets(page, app_url):
     expect(t).to_contain_text("Gewinne einen E-Bike")
     expect(t).to_contain_text(re.compile(r"Ends (in \d+ days|tomorrow|today), 31 Dec 2026"))
     expect(t).to_contain_text("Not entered yet")
-    expect(page.locator("#summary")).to_contain_text("1 new giveaway is waiting")
+    expect(page.locator("#sub")).to_contain_text("1 new giveaway waiting")
+    expect(page.locator("[data-stat=new] .v")).to_have_text("1")
     page.screenshot(path=SHOTS / "1_new.png", full_page=True)
 
 
@@ -52,7 +53,7 @@ def test_entering_stamps_and_moves(page, app_url):
     expect(page.get_by_test_id("ticket").filter(has_text="E-Bike")).to_have_count(0, timeout=3000)
     page.get_by_role("tab", name="Entered").click()
     t2 = page.get_by_test_id("ticket").filter(has_text="E-Bike")
-    expect(t2).to_contain_text("Entered on")
+    expect(t2).to_contain_text("✓ Entered")
     expect(t2).to_contain_text("Result open")
     page.screenshot(path=SHOTS / "3_entered.png", full_page=True)
 
@@ -62,7 +63,7 @@ def test_mark_not_won(page, app_url):
     page.get_by_role("tab", name="Entered").click()
     t = page.get_by_test_id("ticket").filter(has_text="Alps")
     t.get_by_role("button", name="Not won", exact=True).click()
-    expect(page.get_by_test_id("ticket").filter(has_text="Alps").locator(".chip.warn")).to_have_text("Not won")
+    expect(page.get_by_test_id("ticket").filter(has_text="Alps").locator(".chip.lost")).to_have_text("Not won")
 
 
 def test_filtered_and_expired(page, app_url):
@@ -142,7 +143,8 @@ def test_daily_section_and_done_for_today(page, app_url, env):
     t = page.get_by_test_id("ticket").filter(has_text="Adventskalender")
     expect(t).to_contain_text("Daily: enter again today")
     expect(t).to_contain_text("3 times")
-    expect(page.locator("#summary")).to_contain_text("1 daily giveaway")
+    expect(page.locator("#sub")).to_contain_text("1 daily giveaway")
+    expect(page.locator("[data-stat=today] .v")).to_have_text("1")
     page.screenshot(path=SHOTS / "7_daily.png", full_page=True)
     t.get_by_role("button", name="Done for today").click()
     expect(page.get_by_role("heading", name="Enter again today")).to_have_count(0)
