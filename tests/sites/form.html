@@ -1,0 +1,17 @@
+<html><head><meta charset="utf-8"><title>Reise gewinnen – Beispiel GmbH</title></head><body>
+<h1>Gewinnspiel</h1><p>Teilnahmeschluss: 31.12.2026</p>
+<form id="f" onsubmit="event.preventDefault(); document.getElementById('done').textContent='sent'">
+  <label for="fn">Vorname</label><input id="fn" name="firstname">
+  <input name="lastname" placeholder="Nachname">
+  <input type="email" name="email" placeholder="E-Mail">
+  <input name="tel_optional" placeholder="Telefon (optional)">
+  <input name="tel_required" placeholder="Telefon *" required>
+  <!-- honeypots / data harvesting: must stay empty -->
+  <input name="phone_hidden" placeholder="Telefon" style="position:absolute;left:-9999px" required>
+  <div style="display:none"><input name="street_hidden" placeholder="Straße"></div>
+  <input name="city_tiny" placeholder="Ort" style="width:1px;height:1px;border:0;padding:0">
+  <input name="zip_transparent" placeholder="PLZ" style="opacity:0">
+  <label><input type="checkbox" name="tb"> Teilnahmebedingungen akzeptiert</label>
+  <button type="submit">Jetzt teilnehmen</button>
+</form><p id="done"></p>
+<a href="/impressum">Impressum</a> <a href="/tb">Teilnahmebedingungen</a></body></html>

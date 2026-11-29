@@ -9,6 +9,8 @@ The detection is tuned for German giveaways and mails and also understands Engli
 - **Finds giveaways:** reads RSS feeds (Google Alerts works well) and gives every page a legit score from 0 to 100. It checks for an imprint, terms and conditions and a privacy policy, and spots red flags like paid SMS, subscription traps, entry services or data sharing with ad partners. Dodgy giveaways go to *Filtered out*.
 - **Tracks end dates:** reads the closing date, re-checks new and entered giveaways regularly (still running? page gone? says “ended”?) and shows the state on each ticket.
 - **Follows the real link:** feed entries often point to news or directory pages. The add-on follows their “Zum Gewinnspiel” link and rates the actual giveaway.
+- **Auto-fill script (Tampermonkey):** fills the form as soon as you open a giveaway from the add-on and marks it as entered when you submit. You only solve the captcha, tick the boxes and tap submit. It only fills legit giveaways on their own website over HTTPS and never touches hidden fields.
+- **Entries from mails:** thank-you and confirmation mails mark the giveaway as entered automatically.
 - **Fill in bookmark:** types your name, address, email and birth date into the form with one tap. It never submits anything. In the Home Assistant app, where bookmarks don't work, **My details** lets you copy each field with one tap.
 - **Daily giveaways and Advent calendars:** recognised automatically and listed under *Enter again today* until they end.
 - **Tracks your entries:** *New*, *Entered*, *Won*, *Expired* and *Filtered out*, with the date you entered and the result.

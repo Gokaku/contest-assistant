@@ -17,12 +17,21 @@ Finds legit giveaways, helps you enter them in seconds and tells you when you've
 
 ## Entering a giveaway
 
-1. Under **New**, tap **Open giveaway**.
-2. Fill in the form:
-   - In a browser: tap your **Fill in** bookmark.
-   - In the Home Assistant app: open **My details** and tap a field to copy it.
-3. Solve the captcha, tick the terms yourself, submit.
-4. Tap **Entered**.
+**With the auto-fill script (recommended).** Set it up once under **Setup → Auto-fill script**: install Firefox and the Tampermonkey add-on, enter your Home Assistant address, tap **Install script**. Then:
+
+1. Under **New**, tap **Open giveaway** (in that browser).
+2. The form is already filled. Solve the captcha, tick the terms yourself, submit.
+3. Done: the ticket moves to **Entered** by itself. Away from home, the report is sent once you're back in your home network.
+
+**Without the script:** use the **Fill in** bookmark in a browser, or **My details** in the Home Assistant app, then submit. When you come back, the add-on asks "Did you enter?". Thank-you and confirmation mails also mark the giveaway as entered.
+
+### What the script will never do
+
+- fill anything on pages you didn't open from the add-on, on other websites, over plain HTTP or on giveaways that failed the legit check
+- fill hidden, off-screen, tiny or transparent fields (a common trick to collect data)
+- put your phone number into optional fields
+- tick checkboxes, solve captchas or submit for you
+- send anything but the ticket number, the page address without parameters and the time to your add-on
 
 Daily giveaways (and Advent calendars) show up under **Enter again today** each day until they end.
 

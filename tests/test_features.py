@@ -140,6 +140,16 @@ def test_daily_digest_once_per_day(m, site):
     assert len(m.sent) == 1 and "daily giveaway" in m.sent[0][0]
 
 
+def test_brand_word_does_not_match_new_giveaway(m):
+    gid = m.store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,found_at) VALUES"
+                    "('https://www.bild.de/gs','https://www.bild.de/gs','Auto','www.bild.de','new',90,?)", (time.time(),))
+    msg = EmailMessage()
+    msg["From"], msg["Subject"] = "Shop <info@anderer-shop.de>", "Vielen Dank für Ihre Teilnahme"
+    msg.set_content("Ihre Teilnahme ist eingegangen. Im Bild sehen Sie den Preis. https://facebook.com/x")
+    m.mailwatch.handle("brandword1", msg)
+    assert m.store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "new"
+
+
 def test_ui_settings_merge_with_config(m):
     m.store.set_setting("feeds", ["https://a.example/feed"])
     m.store.set_setting("blocked_words", ["Casino"])

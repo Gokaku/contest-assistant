@@ -145,7 +145,7 @@ def prune(mail_days=14):
 
 def counts():
     out = {r["status"]: r["n"] for r in q("SELECT status, COUNT(*) AS n FROM giveaways GROUP BY status")}
-    for kind in ("win", "confirmation", "suspicious", "lost"):
+    for kind in ("win", "confirmation", "suspicious", "lost", "entry"):
         out[f"mail_{kind}"] = q("SELECT COUNT(*) AS n FROM mails WHERE kind=?", (kind,), one=True)["n"]
     out["daily_due"] = len(daily_due())
     out["ending_soon"] = q(
@@ -159,3 +159,35 @@ def daily_due():
     return q("SELECT * FROM giveaways WHERE status='entered' AND daily=1 AND active!='ended' "
              "AND (last_entry_at IS NULL OR date(last_entry_at,'unixepoch','localtime') < date('now','localtime')) "
              "ORDER BY CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends")
+
+
+# --- entries reported by the userscript or detected from mails ---------------
+
+def mark_entered(gid, at=None):
+    """Marks a giveaway as entered. For daily giveaways a new day counts as another entry.
+
+    Returns True if something changed."""
+    at = min(float(at or time.time()), time.time())
+    g = q("SELECT id, status, entries, last_entry_at FROM giveaways WHERE id=?", (gid,), one=True)
+    if not g or g["status"] == "won":
+        return False
+    if g["status"] != "entered":
+        x("UPDATE giveaways SET status='entered', entered_at=COALESCE(entered_at, ?), last_entry_at=?, "
+          "entries=MAX(COALESCE(entries,0),0)+1, result='open' WHERE id=?", (at, at, gid))
+        return True
+    last = g["last_entry_at"]
+    same_day = last and time.strftime("%Y-%m-%d", time.localtime(last)) == time.strftime("%Y-%m-%d", time.localtime(at))
+    if same_day:
+        return False
+    x("UPDATE giveaways SET last_entry_at=?, entries=COALESCE(entries,0)+1 WHERE id=?", (at, gid))
+    return True
+
+
+def report_token(reset=False):
+    import secrets
+
+    tok = None if reset else get_setting("report_token")
+    if not tok:
+        tok = secrets.token_urlsafe(24)
+        set_setting("report_token", tok)
+    return tok

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- Auto-fill script for Tampermonkey (Firefox on Android, any desktop browser): the form is filled as soon as you open a giveaway from the add-on, and the ticket is marked as entered when you submit. Daily giveaways are ticked off for the day.
+- Thank-you and confirmation mails ("Danke für Ihre Teilnahme", double opt-in) mark the giveaway as entered automatically.
+- "Did you enter?" prompt when you come back to the add-on after opening a giveaway.
+- Safety: automatic filling only in tabs opened from the add-on, only on that giveaway's exact host, only over HTTPS and only for giveaways that passed the legit check. Hidden, off-screen, tiny or transparent fields are never filled (also by the bookmark). The phone number only goes into required fields. Reports contain only ticket number, page address without parameters and time, and need a secret key.
+- New port 8098 for entry reports in your home network.
+
 ## 1.2.0
 
 - New look in the Onyx design language: matt black, Manrope, capsule controls, blue for actions and times, green for wins, yellow for warnings, glass summary with your numbers at the top.

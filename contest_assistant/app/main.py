@@ -1,7 +1,10 @@
+import collections
+import hmac
 import logging
 import os
 import threading
 import time
+from urllib.parse import urlparse
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
@@ -12,6 +15,7 @@ import mailwatch
 import notify
 import reminders
 import store
+import userscript
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("main")
@@ -103,6 +107,12 @@ def list_giveaways():
     return jsonify(rows)
 
 
+@app.get("/api/giveaways/<int:gid>")
+def get_giveaway(gid):
+    g = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
+    return (jsonify(g), 200) if g else (jsonify({"error": "not found"}), 404)
+
+
 @app.get("/api/daily")
 def list_daily():
     return jsonify(store.daily_due())
@@ -167,6 +177,79 @@ def list_mails():
     return jsonify(rows)
 
 
+# --- entry reports from the userscript (separate port, LAN only) ----------------
+
+REPORT_PORT = int(os.environ.get("REPORT_PORT", 8098))
+report_app = Flask("report", static_folder=None)
+_hits = collections.defaultdict(collections.deque)
+
+
+def _rate_limited(ip, limit=30, window=60):
+    now = time.time()
+    dq = _hits[ip]
+    while dq and dq[0] < now - window:
+        dq.popleft()
+    dq.append(now)
+    return len(dq) > limit
+
+
+def _base(host):
+    parts = (host or "").lower().strip(".").split(".")
+    return ".".join(parts[-2:]) if len(parts) >= 2 else (host or "")
+
+
+def apply_report(r):
+    """Returns the id of the giveaway that was marked, or None."""
+    url = str(r.get("url") or "")[:500]
+    dom = _base(urlparse(url).hostname) if url.startswith(("http://", "https://")) else ""
+    at = r.get("at")
+    at = float(at) / 1000 if isinstance(at, (int, float)) and at > 0 else None
+    gid = r.get("id")
+    if isinstance(gid, int) and not isinstance(gid, bool) and gid > 0:
+        g = store.q("SELECT id, domain FROM giveaways WHERE id=?", (gid,), one=True)
+        # the page must belong to that giveaway – a stale or wrong id never marks something else
+        if g and (not dom or _base(g["domain"]) == dom):
+            store.mark_entered(g["id"], at)
+            return g["id"]
+    if dom:
+        g = store.q("SELECT id, domain FROM giveaways WHERE status IN ('new','entered','filtered','ignored') "
+                    "ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'entered' THEN 1 ELSE 2 END, found_at DESC")
+        for row in g:
+            if _base(row["domain"]) == dom:
+                store.mark_entered(row["id"], at)
+                return row["id"]
+    return None
+
+
+@report_app.post("/report")
+def receive_report():
+    ip = request.remote_addr or "?"
+    if _rate_limited(ip):
+        return jsonify({"ok": False}), 429
+    if (request.content_length or 0) > 64 * 1024:
+        return jsonify({"ok": False}), 413
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("token") or "")
+    if not hmac.compare_digest(token.encode(), store.report_token().encode()):
+        return jsonify({"ok": False}), 403
+    reports = data.get("reports") if isinstance(data.get("reports"), list) else []
+    marked = [gid for gid in (apply_report(r) for r in reports[:50] if isinstance(r, dict)) if gid]
+    store.set_setting("last_report_at", time.time())
+    notify.update_sensors()
+    return jsonify({"ok": True, "marked": len(marked)})
+
+
+@report_app.get("/ping")
+def ping():
+    return jsonify({"ok": True})
+
+
+@report_app.errorhandler(404)
+@report_app.errorhandler(405)
+def report_not_found(_e):
+    return jsonify({"ok": False}), 404
+
+
 # --- setup -------------------------------------------------------------------
 
 @app.get("/api/status")
@@ -176,7 +259,8 @@ def status():
     missing = [labels[k] for k in labels if not cfg.get(k)]
     return jsonify({"state": STATE, "counts": store.counts(), "feeds": len(cfg.get("feeds") or []),
                     "imap": bool(cfg.get("imap_user") and cfg.get("imap_password")),
-                    "profile_missing": missing})
+                    "profile_missing": missing, "min_score": int(cfg.get("min_score", 60)),
+                    "report_port": REPORT_PORT, "last_report_at": store.get_setting("last_report_at")})
 
 
 @app.get("/api/profile")
@@ -250,6 +334,25 @@ def get_bookmarklet():
     return jsonify({"code": bookmarklet.build(config.options())})
 
 
+@app.get("/api/userscript.user.js")
+def get_userscript():
+    host = request.args.get("host", "").strip()
+    try:
+        port = int(request.args.get("port", REPORT_PORT))
+    except ValueError:
+        port = 0
+    if not userscript.valid_host(host) or not 0 < port < 65536:
+        return jsonify({"error": "Enter your Home Assistant address, e.g. 192.168.1.20 or homeassistant.local"}), 400
+    code = userscript.build(config.options(), f"http://{host}:{port}/report", store.report_token(), host.strip("[]"))
+    return code, 200, {"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store"}
+
+
+@app.post("/api/userscript/reset-key")
+def reset_key():
+    store.report_token(reset=True)
+    return jsonify({"ok": True})
+
+
 @app.post("/api/run/<job>")
 def run_now(job):
     if job not in LOCKS:
@@ -262,4 +365,6 @@ if __name__ == "__main__":
     threading.Thread(target=scheduler, daemon=True).start()
     from waitress import serve
 
+    threading.Thread(target=lambda: serve(report_app, host="0.0.0.0", port=REPORT_PORT, threads=2),
+                     daemon=True).start()
     serve(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8099)), threads=8)

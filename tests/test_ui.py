@@ -69,7 +69,7 @@ def test_mark_not_won(page, app_url):
 def test_filtered_and_expired(page, app_url):
     page.goto(app_url)
     page.get_by_role("tab", name="Filtered out").click()
-    expect(page.get_by_test_id("ticket").first).to_contain_text("Sweepstakes entry service")
+    expect(page.get_by_test_id("ticket").filter(has_text="Sweepstakes entry service")).to_have_count(1)
     page.get_by_role("tab", name="Expired").click()
     expect(page.get_by_test_id("ticket").first).to_contain_text("Ended")
 
@@ -78,7 +78,7 @@ def test_inbox(page, app_url):
     page.goto(app_url)
     page.get_by_role("tab", name="Inbox").click()
     mails = page.get_by_test_id("mail")
-    expect(mails).to_have_count(2)
+    expect(mails.filter(has_text="gewonnen")).to_have_count(2)
     expect(mails.filter(has_text="50.000")).to_contain_text("probably a scam")
     page.screenshot(path=SHOTS / "4_inbox.png", full_page=True)
 
@@ -101,8 +101,9 @@ def test_setup(page, app_url):
 
 def test_bookmarklet_fills_but_never_submits(page, app_url, site):
     sys.path.insert(0, str(APP))
-    import config, bookmarklet  # noqa: E401
-    code = bookmarklet.build(config.load())
+    import bookmarklet
+    from conftest import PROFILE
+    code = bookmarklet.build(PROFILE)
     page.goto(f"{site}/good.html")
     page.evaluate(code)
     assert page.input_value("#vn") == "Max"
@@ -140,7 +141,7 @@ def test_daily_section_and_done_for_today(page, app_url, env):
     db.close()
     page.goto(app_url)
     expect(page.get_by_role("heading", name="Enter again today")).to_be_visible()
-    t = page.get_by_test_id("ticket").filter(has_text="Adventskalender")
+    t = page.get_by_test_id("ticket").filter(has_text="Adventskalender Tür 1")
     expect(t).to_contain_text("Daily: enter again today")
     expect(t).to_contain_text("3 times")
     expect(page.locator("#sub")).to_contain_text("1 daily giveaway")
@@ -149,7 +150,7 @@ def test_daily_section_and_done_for_today(page, app_url, env):
     t.get_by_role("button", name="Done for today").click()
     expect(page.get_by_role("heading", name="Enter again today")).to_have_count(0)
     page.get_by_role("tab", name="Entered").click()
-    expect(page.get_by_test_id("ticket").filter(has_text="Adventskalender")).to_contain_text("Done for today")
+    expect(page.get_by_test_id("ticket").filter(has_text="Adventskalender Tür 1")).to_contain_text("Done for today")
 
 
 def test_my_details_copy(cpage, app_url):

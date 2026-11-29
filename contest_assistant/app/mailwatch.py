@@ -33,9 +33,19 @@ WIN = re.compile(
     r"|you('ve| have)? won|\bwinner\b",
     re.I,
 )
+# you still have to do something: click a confirmation link (double opt-in)
 CONFIRM = re.compile(
-    r"(bestätig|bestaetig)\w*.{0,80}(teilnahme|e-?mail-?adresse|anmeldung|registrierung)"
-    r"|double.?opt.?in|confirm (your )?(entry|email|participation)",
+    r"(bitte|jetzt|noch)\s+(\w+\s+){0,3}(bestätig|bestaetig)"
+    r"|bestätigungslink|bestaetigungslink|(klick|tipp)\w*.{0,60}(bestätig|bestaetig|link)"
+    r"|double.?opt.?in|(please\s+)?confirm\s+(your\s+)?(entry|email|participation|subscription)",
+    re.I,
+)
+# your entry arrived – nothing left to do
+THANKS = re.compile(
+    r"(danke|vielen\s+dank)\s+(für|fuer)\s+(deine|ihre|die)\s+teilnahme"
+    r"|teilnahme\s+(ist\s+|wurde\s+)?(erfolgreich\s+)?(eingegangen|bestätigt|registriert|erfasst|angenommen)"
+    r"|(du\s+bist|sie\s+sind)\s+(jetzt\s+)?(im\s+lostopf|dabei)"
+    r"|thanks?\s+(you\s+)?for\s+(entering|your\s+entry|participating)|your\s+entry\s+(has\s+been\s+)?(received|confirmed)",
     re.I,
 )
 STRONG = [
@@ -51,6 +61,10 @@ WEAK = [
     (r"innerhalb\s+von\s+(\d+|vierundzwanzig|achtundvierzig)\s+(stunden|std)|within\s+\d+\s+hours", "Time pressure"),
     (r"(bit\.ly|tinyurl\.com|t\.co|cutt\.ly|rb\.gy|is\.gd)/", "Short links"),
 ]
+# links to these never identify a giveaway (shared, tracking or social platforms)
+PLATFORMS = {"facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "youtube.com", "google.com",
+             "google.de", "apple.com", "amazon.de", "amazon.com", "linkedin.com", "pinterest.com", "whatsapp.com",
+             "t.me", "gmx.net", "gmx.de", "web.de", "gmail.com"}
 FREEMAIL = {"gmail.com", "googlemail.com", "outlook.com", "outlook.de", "hotmail.com", "hotmail.de", "live.com",
             "gmx.de", "gmx.net", "web.de", "yahoo.com", "yahoo.de", "t-online.de", "aol.com", "icloud.com"}
 
@@ -102,6 +116,8 @@ def classify(sender_addr, subject, text, links):
         kind = "win"
     elif CONFIRM.search(hay):
         kind = "confirmation"
+    elif THANKS.search(hay):
+        kind = "entry"
 
     flags, strong = [], 0
     if kind != "other":
@@ -116,24 +132,31 @@ def classify(sender_addr, subject, text, links):
         if kind == "win" and (strong or len(weak) >= 2):
             kind = "suspicious"
 
-    giveaway = match_giveaway(sender_addr, subject, text, links) if kind != "other" else None
+    statuses = ("entered", "won", "new", "filtered", "ignored") if kind in ("confirmation", "entry") \
+        else ("entered", "won", "new")
+    giveaway = match_giveaway(sender_addr, subject, text, links, statuses) if kind != "other" else None
     return kind, flags, giveaway
 
 
-def match_giveaway(sender_addr, subject, text, links):
+def match_giveaway(sender_addr, subject, text, links, statuses=("entered", "won", "new")):
     """Finds the giveaway you entered that this mail belongs to.
 
-    1. sender or link domain equals the giveaway's domain
-    2. otherwise the brand name (e.g. "musterfirma" from musterfirma.de) appears in sender, subject or text
-       – many brands send through agencies or newsletter services.
+    1. sender or link domain equals the giveaway's domain (big shared platforms don't count)
+    2. only for giveaways you already entered: the brand name (e.g. "musterfirma" from musterfirma.de)
+       appears in sender, subject or text – many brands send through agencies. For giveaways you haven't
+       entered this is too loose (a brand like "bild" is also an ordinary word), so they need a domain match.
     """
-    entered = store.q("SELECT id, title, domain FROM giveaways WHERE status IN ('entered','won') "
-                      "ORDER BY entered_at DESC")
-    doms = {base_domain(sender_addr.split("@")[-1])} | {base_domain(urlparse(u).hostname) for u in links[:200]}
+    marks = ",".join("?" * len(statuses))
+    entered = store.q(f"SELECT id, title, domain, status FROM giveaways WHERE status IN ({marks}) "
+                      "ORDER BY CASE status WHEN 'entered' THEN 0 WHEN 'won' THEN 1 ELSE 2 END, "
+                      "COALESCE(entered_at, found_at) DESC", tuple(statuses))
+    doms = ({base_domain(sender_addr.split("@")[-1])} | {base_domain(urlparse(u).hostname) for u in links[:200]}) \
+        - PLATFORMS
     for g in entered:
         if base_domain(g["domain"]) in doms:
             return g
     hay = f"{sender_addr} {subject} {text[:4000]}".lower()
+    entered = [g for g in entered if g.get("status") in ("entered", "won")]
     for g in entered:
         brand = base_domain(g["domain"]).split(".")[0]
         if len(brand) >= 4 and re.search(rf"\b{re.escape(brand)}\b", hay):
@@ -156,6 +179,9 @@ def handle(key, msg):
     if gw and kind == "win":
         store.x("UPDATE giveaways SET status='won', result='win reported', result_at=? WHERE id=?",
                 (time.time(), gw["id"]))
+    elif gw and kind in ("confirmation", "entry"):
+        # a confirmation or thank-you mail proves you entered – no need to tap "Entered" yourself
+        store.mark_entered(gw["id"])
     elif gw and kind == "lost":
         store.x("UPDATE giveaways SET result='not won', result_at=? WHERE id=? AND result='open'",
                 (time.time(), gw["id"]))

@@ -69,9 +69,15 @@ def env(workdir):
 
 
 @pytest.fixture(scope="session")
-def app_url(env, site):
+def report_port():
+    return free_port()
+
+
+@pytest.fixture(scope="session")
+def app_url(env, site, report_port):
     port = free_port()
-    p = subprocess.Popen([sys.executable, str(APP / "main.py")], cwd=APP, env=dict(env, PORT=str(port)),
+    p = subprocess.Popen([sys.executable, str(APP / "main.py")], cwd=APP,
+                         env=dict(env, PORT=str(port), REPORT_PORT=str(report_port)),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}/"
     wait(base)

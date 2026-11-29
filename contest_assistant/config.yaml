@@ -1,5 +1,5 @@
 name: Contest Assistant
-version: "1.2.0"
+version: "1.3.0"
 slug: contest_assistant
 description: Finds legit giveaways, pre-fills entry forms and watches your inbox for wins.
 url: https://github.com/Gokaku/contest-assistant
@@ -9,6 +9,10 @@ arch:
 init: false
 ingress: true
 ingress_port: 8099
+ports:
+  8098/tcp: 8098
+ports_description:
+  8098/tcp: Entry reports from the auto-fill script (only needs your home network)
 panel_icon: mdi:gift-outline
 panel_title: Contests
 homeassistant_api: true
