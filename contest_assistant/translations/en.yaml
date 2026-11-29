@@ -48,6 +48,9 @@ configuration:
   mail_days:
     name: Days of mail
     description: How far back to look on the first check.
+  builtin_sources:
+    name: Built-in giveaway sources
+    description: Checks Supergewinne.de, Gewinnspielverzeichnis.de and mydealz. Single sources can be switched off in Setup.
   feeds:
     name: Feeds
     description: RSS feeds with giveaways. You can also add them in the add-on's Setup tab.

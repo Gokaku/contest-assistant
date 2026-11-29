@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
+import config
 import notify
 import store
 
@@ -169,15 +170,41 @@ AUTH_PASS = re.compile(r"\b(dkim|spf|dmarc)=pass\b[^;]*?(?:header\.d|header\.i|h
                        r"(?:[^@\s;]*@)?([a-z0-9.-]+)", re.I)
 
 
-def sender_verified(msg, addr):
+# who may write Authentication-Results for your inbox, by IMAP server
+PROVIDER_IDS = {
+    "gmail.com": {"google.com", "gmail.com"}, "googlemail.com": {"google.com"},
+    "gmx.net": {"gmx.net", "gmx.de", "gmx.com", "gmx.at", "gmx.ch"}, "web.de": {"web.de"},
+    "outlook.com": {"outlook.com", "hotmail.com", "microsoft.com", "office365.com"},
+    "office365.com": {"outlook.com", "office365.com", "microsoft.com"},
+    "icloud.com": {"icloud.com", "apple.com", "me.com"}, "yahoo.com": {"yahoo.com", "yahoodns.net"},
+}
+
+
+def provider_ids(imap_server):
+    dom = base_domain(imap_server or "")
+    if dom in ("gmx.de", "gmx.com", "gmx.at", "gmx.ch"):
+        dom = "gmx.net"
+    return PROVIDER_IDS.get(dom, {dom} if dom else set())
+
+
+def sender_verified(msg, addr, imap_server=None):
     """True if your mail provider confirmed (DKIM, SPF or DMARC pass) that the mail really comes from the
-    sender's domain. Only the topmost Authentication-Results header counts: your provider adds it on
-    arrival, while headers further down could have been written by the sender."""
+    sender's domain.
+
+    Only the topmost Authentication-Results header counts, and only if your provider wrote it (its
+    authserv-id, the part before the first ";", belongs to your provider). If the provider adds no such
+    header at all, the topmost one could come from the sender – then nothing counts as verified."""
     headers = msg.get_all("Authentication-Results") or []
     if not headers or "@" not in (addr or ""):
         return False
+    if imap_server is None:
+        imap_server = config.options().get("imap_server")
+    top = str(headers[0])
+    authserv = top.split(";", 1)[0].strip().split()[0] if top.strip() else ""
+    if base_domain(authserv) not in provider_ids(imap_server):
+        return False
     dom = base_domain(addr.rsplit("@", 1)[1])
-    return any(base_domain(d) == dom for _, d in AUTH_PASS.findall(str(headers[0])))
+    return any(base_domain(d) == dom for _, d in AUTH_PASS.findall(top))
 
 
 def unsubscribe_info(msg):

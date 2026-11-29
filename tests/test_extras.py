@@ -96,6 +96,7 @@ def test_interests_sort_and_filter(page, app_url, env):
 def app_mod(workdir, monkeypatch):
     """The add-on's Flask app in this process, with its own database."""
     monkeypatch.setenv("DB_PATH", str(workdir / f"inproc{time.time_ns()}.db"))
+    monkeypatch.setenv("OPTIONS_PATH", str(workdir / "options.json"))
     import store
     store._conn = None
     importlib.reload(store)

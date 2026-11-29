@@ -42,6 +42,8 @@ RED_FLAGS = [
     (r"\babo(nnement)?\b.{0,60}(kostenpflichtig|monatlich|verlängert)|subscription.{0,60}(monthly|renews)",
      "Possible subscription trap", 35),
     (r"(iban|kontonummer|kreditkartennummer|credit card number|bank account)", "Asks for bank details", 25),
+    (r"(erste|1\.)\s+teilnahme\s+(ist\s+)?(gratis|kostenlos)|first\s+entry\s+(is\s+)?free",
+     "Only the first entry is free", 35),
     (r"(sponsor|partner)(en|n|unternehmen|s)?\b.{0,80}(werbung|telefonisch|per e-?mail|kontaktier|marketing)",
      "Shares your data with ad partners", 20),
 ]
@@ -172,30 +174,51 @@ def parse_end(text):
     return None
 
 
-def _cta_target(soup, page_url):
-    """On pages that aren't an entry form themselves, find the link to the real giveaway."""
+def _cta_targets(soup, page_url):
+    """On pages that aren't an entry form themselves, find links to the real giveaway.
+    Returns (external link or None, same-site candidates). Directories often link through their own
+    redirect (e.g. /go/123); those same-site candidates are only accepted if they end on another site."""
     if soup.select("form input[type=email], form input[name*=mail i]"):
-        return None
+        return None, []
     here = base_domain(urlparse(page_url).hostname)
-    best = None
+    best, same_site = None, []
     for a in soup.find_all("a", href=True):
         txt = a.get_text(" ", strip=True)
         if not txt or len(txt) > 60 or not CTA_RE.search(txt):
             continue
         href = urljoin(page_url, a["href"])
-        dom = base_domain(urlparse(href).hostname)
-        if not net.is_http(href) or dom == here or dom in SOCIAL:
+        if not net.is_http(href):
             continue
+        dom = base_domain(urlparse(href).hostname)
         strong = not re.fullmatch(r"\s*(teilnehmen|mitmachen)\s*", txt, re.I)
+        if dom == here:
+            if strong and href not in same_site and href.split("#")[0] != page_url.split("#")[0]:
+                same_site.append(href)
+            continue
+        if dom in SOCIAL:
+            continue
         if strong:
-            return href
+            return href, same_site
         best = best or href
-    return best
+    return best, same_site
+
+
+ANSWER_RE = re.compile(r"(?:lösung(?:svorschlag)?|richtige antwort|antwort)\s*[:\-–]\s*([^\n|]{1,60}?)(?=\s{2,}|\s*(?:zum gewinnspiel|teilnahme|preis|einsendeschluss|$))",
+                       re.I)
+
+
+def answer_hint(text):
+    """Directories often print the quiz answer ("Lösung: …"). Shown as a hint – check it yourself."""
+    m = ANSWER_RE.search(text or "")
+    if not m:
+        return None
+    ans = re.sub(r"\s+", " ", m.group(1)).strip(" .,:;\"'„“")
+    return ans[:60] if 1 <= len(ans) <= 60 else None
 
 
 def analyze(url, follow=True):
     res = {"score": 50, "flags": [], "good": [], "ends": None, "title": None, "active": "unknown", "daily": False,
-           "category": None, "prizes": None,
+           "category": None, "prizes": None, "answer": None,
            "domain": urlparse(url).hostname, "url_final": url, "via": None}
     try:
         r = net.get(url, headers=HEADERS, timeout=15)
@@ -215,14 +238,20 @@ def analyze(url, follow=True):
 
     soup = BeautifulSoup(r.content, "html.parser")  # bytes → bs4 detects the charset itself
     if follow:
-        target = _cta_target(soup, r.url)
-        if target:
-            inner = analyze(target, follow=False)
-            if "Page unreachable" not in " ".join(inner["flags"]):
-                inner["via"] = r.url
-                if not inner["title"] and soup.title and soup.title.string:
-                    inner["title"] = soup.title.string.strip()[:200]
-                return inner
+        target, same_site = _cta_targets(soup, r.url)
+        here = base_domain(urlparse(r.url).hostname)
+        candidates = ([target] if target else []) + same_site[:2]
+        for cand in candidates:
+            inner = analyze(cand, follow=False)
+            if any(f.startswith(("Page unreachable", "Blocked")) for f in inner["flags"]):
+                continue
+            if cand in same_site and base_domain(inner["domain"]) == here:
+                continue                         # stayed on the directory – not the real giveaway
+            inner["via"] = r.url
+            if not inner["title"] and soup.title and soup.title.string:
+                inner["title"] = soup.title.string.strip()[:200]
+            inner["answer"] = answer_hint(soup.get_text(" ", strip=True)[:20000]) or inner.get("answer")
+            return inner
 
     res["url_final"] = r.url
     res["domain"] = urlparse(r.url).hostname
@@ -257,6 +286,7 @@ def analyze(url, follow=True):
     res["daily"] = bool(DAILY_RE.search(text))
     res["category"] = detect_category(res["title"], text)
     res["prizes"] = prize_count(text)
+    res["answer"] = answer_hint(text[:20000])
 
     if ENDED_RE.search(text):
         res["active"] = "ended"
@@ -269,7 +299,7 @@ def analyze(url, follow=True):
     return res
 
 
-def add(url, title=None, source="manual", cfg=None, manual=False):
+def add(url, title=None, source="manual", cfg=None, manual=False, answer=None):
     cfg = cfg or {}
     url = unwrap((url or "").strip())
     if not net.is_http(url):
@@ -300,10 +330,11 @@ def add(url, title=None, source="manual", cfg=None, manual=False):
 
     gid = store.x(
         "INSERT INTO giveaways(url,url_final,title,source,domain,ends,score,flags,good,status,found_at,"
-        "active,checked_at,daily,category,prizes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "active,checked_at,daily,category,prizes,answer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (url, a["url_final"], title, source, a["domain"], a["ends"], a["score"],
          json.dumps(a["flags"], ensure_ascii=False), json.dumps(a["good"], ensure_ascii=False),
-         status, time.time(), a["active"], time.time(), int(a["daily"]), category, a.get("prizes")),
+         status, time.time(), a["active"], time.time(), int(a["daily"]), category, a.get("prizes"),
+         answer or a.get("answer")),
     )
     return gid, status == "new"
 
@@ -340,31 +371,109 @@ def check_feed(url):
     except Exception as e:  # noqa: BLE001
         return False, f"Couldn't load the feed ({type(e).__name__})"
     parsed = feedparser.parse(r.content)
-    if not parsed.entries and not parsed.feed.get("title"):
-        return False, "This link isn't an RSS or Atom feed"
-    name = parsed.feed.get("title") or urlparse(url).hostname
-    return True, f"{name}: {len(parsed.entries)} entries"
+    if parsed.entries or parsed.feed.get("title"):
+        name = parsed.feed.get("title") or urlparse(url).hostname
+        return True, f"{name}: {len(parsed.entries)} entries"
+    links = listing_links(r.content, r.url)
+    if len(links) >= 3:
+        return True, f"{urlparse(r.url).hostname}: page with {len(links)} giveaway links"
+    return False, "Neither a feed nor a page with giveaway links"
+
+
+# Built-in sources, checked by hand (29 Nov 2026). On by default, can be switched off in Setup.
+BUILTIN_SOURCES = [
+    {"key": "supergewinne", "label": "Supergewinne.de", "url": "https://www.supergewinne.de/rss/neue-gewinnspiele.php",
+     "note": "Directory, about 15 new giveaways a day"},
+    {"key": "gewinnspielverzeichnis", "label": "Gewinnspielverzeichnis.de",
+     "url": "https://www.gewinnspielverzeichnis.de/", "note": "Directory page, often with quiz answers"},
+    {"key": "mydealz", "label": "mydealz Gewinnspiele", "url": "https://www.mydealz.de/rss/gruppe/gewinnspiele",
+     "note": "Community tips, a few a week"},
+    # Google News search feeds were left out on purpose: their links are opaque Google redirects that
+    # can only be resolved through an internal Google API, so the add-on couldn't check the real page.
+]
+MAX_NEW_PER_RUN = 80          # keeps each run short and gentle on the sites
+LISTING_LINK = re.compile(r"gewinnspiel|verlosung|gewinnen|zu gewinnen|giveaway|zum gewinnspiel", re.I)
+
+
+def active_sources(cfg):
+    off = set(store.get_setting("sources_off", []) or [])
+    builtin_on = cfg.get("builtin_sources", True) is not False
+    urls = [s["url"] for s in BUILTIN_SOURCES if builtin_on and s["key"] not in off]
+    return urls + [u for u in (cfg.get("feeds") or []) if u not in urls]
+
+
+GENERIC_LINK_TEXT = re.compile(r"^\s*(zum gewinnspiel|zur teilnahme|teilnehmen|mitmachen|mehr|weiter|details?|"
+                               r"jetzt teilnehmen|hier teilnehmen|zum angebot)\s*[»›>]*\s*$", re.I)
+
+
+def _entry_block(a):
+    """The list entry around a link (li/article/div with some text) – gives title and quiz answer."""
+    el = a
+    for _ in range(4):
+        if el.parent is None:
+            break
+        el = el.parent
+        if el.name in ("li", "article", "tr") or len(el.get_text(" ", strip=True)) > 60:
+            return el
+    return el
+
+
+def listing_links(html, page_url, limit=40):
+    """Giveaway links on a directory page without a feed. Returns [(link, title, answer hint)]."""
+    soup = BeautifulSoup(html, "html.parser")
+    out, seen = [], set()
+    for a in soup.find_all("a", href=True):
+        txt = a.get_text(" ", strip=True)
+        href = urljoin(page_url, a["href"]).split("#")[0]
+        if not txt or not net.is_http(href) or href.rstrip("/") == page_url.rstrip("/") or href in seen:
+            continue
+        if not LISTING_LINK.search(txt + " " + href):
+            continue
+        if re.search(r"/(impressum|datenschutz|kontakt|agb|login|register|newsletter|kategorie|category|tag|page)/?",
+                     href, re.I) or base_domain(urlparse(href).hostname) in SOCIAL:
+            continue
+        block = _entry_block(a).get_text(" ", strip=True)[:600]
+        title = txt
+        if GENERIC_LINK_TEXT.match(txt) or len(txt) < 12:
+            head = re.split(r"\s(?:Einsendeschluss|Teilnahmeschluss|Preis:|Lösung)", block)[0].strip()
+            title = head[:120] or a.get("title") or txt
+        seen.add(href)
+        out.append((href, title[:200], answer_hint(block)))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def read_source(url):
+    """Entries [(link, title)] from a feed, or from a plain listing page if it isn't one."""
+    resp = net.get(url, headers=HEADERS, timeout=20)
+    resp.raise_for_status()
+    parsed = feedparser.parse(resp.content)
+    if parsed.entries:
+        return [(e.get("link"), BeautifulSoup(e.get("title", ""), "html.parser").get_text(" ", strip=True), None)
+                for e in parsed.entries[:50] if e.get("link")], "feed"
+    return listing_links(resp.content, resp.url), "page"
 
 
 def run(cfg):
-    feeds = cfg.get("feeds") or []
-    if not feeds:
-        return {"note": "No feeds configured", **recheck()}
-    found = new = 0
-    for feed in feeds:
+    sources = active_sources(cfg)
+    if not sources:
+        return {"note": "No sources switched on", **recheck()}
+    found = new = analysed = 0
+    for src in sources:
         try:
-            resp = net.get(feed, headers=HEADERS, timeout=20)
-            resp.raise_for_status()
-            parsed = feedparser.parse(resp.content)
+            entries, _kind = read_source(src)
         except Exception as e:  # noqa: BLE001
-            log.warning("Feed %s failed: %s", feed, e)
+            log.warning("Source %s failed: %s", src, e)
             continue
-        for entry in parsed.entries[:50]:
-            link = entry.get("link")
-            if not link:
+        for link, title, answer in entries:
+            if analysed >= MAX_NEW_PER_RUN:
+                break
+            link = unwrap(link)
+            if store.q("SELECT 1 AS x FROM giveaways WHERE url=? OR url_final=?", (link, link), one=True):
                 continue
-            title = BeautifulSoup(entry.get("title", ""), "html.parser").get_text(" ", strip=True)
-            gid, is_new = add(link, title, source=urlparse(feed).hostname, cfg=cfg)
+            analysed += 1
+            gid, is_new = add(link, title, source=urlparse(src).hostname, cfg=cfg, answer=answer)
             if gid:
                 found += 1
             if is_new:

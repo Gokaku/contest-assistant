@@ -35,7 +35,8 @@ SITES = Path(__file__).resolve().parent / "sites"
 PROFILE = {"salutation": "Herr", "first_name": "Max", "last_name": "Muster", "email": "max.gs@example.de",
            "street": "Hauptstraße", "house_number": "5", "postal_code": "12345", "city": "Berlin",
            "country": "Deutschland", "phone": "", "birth_date": "1990-04-07",
-           "min_score": 60, "feeds": [], "search_interval_hours": 48, "mail_interval_minutes": 720}
+           "min_score": 60, "feeds": [], "search_interval_hours": 48, "mail_interval_minutes": 720,
+           "builtin_sources": False, "imap_server": "imap.gmx.net"}
 
 
 def free_port():
@@ -70,7 +71,7 @@ def workdir():
 @pytest.fixture(scope="session")
 def site(workdir):
     port = free_port()
-    p = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+    p = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent / "site_server.py"), str(port)],
                          cwd=workdir / "sites", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
     wait(base + "/good.html")

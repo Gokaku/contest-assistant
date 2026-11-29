@@ -77,6 +77,7 @@ MIGRATIONS = [
     ("prize", "TEXT"),                     # what you won
     ("prize_value", "REAL"),               # in €
     ("received_at", "REAL"),               # prize arrived
+    ("answer", "TEXT"),                    # quiz answer hint from a directory
 ]
 
 _lock = threading.RLock()

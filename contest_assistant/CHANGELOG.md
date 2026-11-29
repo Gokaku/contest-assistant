@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0
+
+- **Built-in sources, on by default:** Supergewinne.de (feed, about 15 new giveaways a day), Gewinnspielverzeichnis.de (directory page) and the mydealz giveaway group. Each can be switched off in Setup, all at once with `builtin_sources`.
+- **Directory pages without a feed** can be added as a source; the add-on reads the giveaway links from the page.
+- **Directory redirects** (like /win/123 or /go/…) are followed to the real giveaway, so score, end date and mail matching use the organizer's site.
+- **Quiz answers** printed by directories ("Lösung: …") are shown on the ticket as a hint.
+- New warning: "Only the first entry is free" (lottery-style subscriptions).
+- Google News search feeds are deliberately not used: their links are opaque Google redirects the add-on can't check.
+- Security: a win is only confirmed by an Authentication-Results header written by your own mail provider (GMX, Gmail …), not by one the sender added. All libraries are pinned by SHA-256 hash and installed with `--require-hashes`.
+
 ## 1.4.0
 
 - **Your interests:** pick the prize categories you want and don't want (Setup). Wanted prizes come first, unwanted ones go to Filtered out. Tickets show the category and how many winners there are; more winners rank higher.

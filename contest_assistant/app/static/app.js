@@ -62,6 +62,7 @@ function chips(g){
   if(g.status === 'ignored') out.push('<li class="chip">You ignored this</li>');
   if(g.category && CATS[g.category]) out.push(`<li class="chip">${esc(CATS[g.category])}${g.interest ? ', your interest' : ''}</li>`);
   if(g.prizes > 1) out.push(`<li class="chip">${g.prizes} winners</li>`);
+  if(g.answer && (g.status === 'new' || g.status === 'entered')) out.push(`<li class="chip">Answer hint: ${esc(g.answer)}</li>`);
   if(g.deletion_requested_at) out.push(`<li class="chip">Data deletion requested ${fmtDay(g.deletion_requested_at)}</li>`);
 
   if(g.entered_at || g.status === 'won'){
@@ -269,10 +270,12 @@ async function showSetup(){
   $('#main').innerHTML = `
   ${s.profile_missing.length ? `<div class="panel alert"><h2>Your details are missing</h2><p>Add these in the add-on’s Configuration tab: <b>${s.profile_missing.join(', ')}</b>. Then restart the add-on.</p></div>` : ''}
   <div class="panel" id="feeds"><h2>Giveaway sources</h2>
-    <p>The add-on checks these RSS feeds every few hours. The easiest source is a Google Alert:
-      create one at <a href="https://www.google.com/alerts?q=%22Gewinnspiel%22+%22Teilnahmeschluss%22" target="_blank" rel="noopener noreferrer">google.com/alerts</a>,
+    <p>The add-on checks these every few hours. The built-in ones are giveaway directories that were checked by hand.</p>
+    <ul class="flist" id="builtin"></ul>
+    <p>Add more: any RSS feed or a giveaway directory page. A Google Alert works too – create one at
+      <a href="https://www.google.com/alerts?q=%22Gewinnspiel%22+%22Teilnahmeschluss%22" target="_blank" rel="noopener noreferrer">google.com/alerts</a>,
       set “Deliver to” to <b>RSS feed</b>, then paste the feed link here.</p>
-    <form class="row" id="feedform"><input type="url" id="feedurl" required placeholder="https://… feed link" aria-label="Feed link">
+    <form class="row" id="feedform"><input type="url" id="feedurl" required placeholder="https://… feed or directory page" aria-label="Feed link">
       <button class="pb main" type="submit">Add feed</button></form>
     <p id="feedmsg" role="status"></p>
     <ul class="flist" id="feedlist"></ul></div>
@@ -410,11 +413,24 @@ async function showStats(){
       <p>Data deletion requested at ${plural(s.deletions,'organizer','organizers')}. Unsubscribed from ${plural(s.unsubscribed,'newsletter','newsletters')}.</p></div>`;
 }
 
+async function loadBuiltin(){
+  const r = await api('sources');
+  $('#builtin').innerHTML = r.builtin.map(s => `<li><span><b>${esc(s.label)}</b><br><small class="src">${esc(s.note)}</small></span>
+    <label class="tick"><input type="checkbox" data-src="${esc(s.key)}" ${s.on && r.builtin_enabled ? 'checked' : ''} ${r.builtin_enabled ? '' : 'disabled'}> On</label></li>`).join('')
+    + (r.builtin_enabled ? '' : '<li><span>Built-in sources are switched off in the Configuration tab (builtin_sources).</span></li>');
+  $('#builtin').onchange = async e => {
+    const c = e.target.closest('[data-src]'); if(!c) return;
+    await api('sources/' + c.dataset.src, {method:'POST', body:JSON.stringify({on: c.checked})});
+    toast(c.checked ? 'Source switched on' : 'Source switched off');
+  };
+}
+
 async function loadFeeds(){
+  loadBuiltin();
   const f = await api('feeds');
   const rows = f.from_config.map(u => `<li><span>${esc(u)}</span><span class="src">from Configuration</span></li>`)
     .concat(f.from_ui.map(u => `<li><span>${esc(u)}</span><button class="linkbtn" data-delfeed="${esc(u)}">Remove</button></li>`));
-  $('#feedlist').innerHTML = rows.join('') || '<li><span>No feeds yet. Without feeds, only links you paste yourself are checked.</span></li>';
+  $('#feedlist').innerHTML = rows.join('') || '<li><span>No sources of your own yet.</span></li>';
 }
 
 // --- "Did you enter?" when you come back from a giveaway ------------------------

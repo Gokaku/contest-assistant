@@ -256,6 +256,7 @@ def _mail(frm, subject, body, auth=None):
 @pytest.fixture
 def mw(workdir):
     os.environ["DB_PATH"] = str(workdir / "sec2.db")
+    os.environ["OPTIONS_PATH"] = str(workdir / "options.json")
     import store, mailwatch  # noqa: E401
     store._conn = None
     importlib.reload(store)
@@ -314,3 +315,30 @@ def test_push_text_has_no_html(monkeypatch):
     notify.send("<b>Win</b>", "<a href='https://phish.example'>klick</a>")
     push = [p for path, p in posted if path.startswith("/services/notify/")][0]
     assert "<" not in push["title"] + push["message"]
+
+
+# --- review 1.5.0 -------------------------------------------------------------------------
+
+def test_auth_header_must_come_from_own_provider(mw):
+    store, mailwatch, _ = mw
+    gid = _giveaway(store, "spiel-shop.de", "Konsole")
+    # GMX added no header of its own, so the topmost one was written by the sender
+    mailwatch.handle("p1", _mail("Spiel-Shop <gewinn@spiel-shop.de>", "Sie haben gewonnen!", "Glückwunsch!",
+                                 auth=["mail.spiel-shop.de; dkim=pass header.d=spiel-shop.de"]))
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "entered"
+    import email
+    m = email.message_from_string("Authentication-Results: mx.google.com; dkim=pass header.d=a.de\n\nx")
+    assert mailwatch.sender_verified(m, "x@a.de", "imap.gmail.com")
+    assert not mailwatch.sender_verified(m, "x@a.de", "imap.gmx.net")     # Google can't vouch for a GMX inbox
+
+
+def test_dependencies_are_hash_pinned():
+    req = (APP / "requirements.txt").read_text()
+    pkgs = [line for line in req.splitlines() if line and not line.startswith((" ", "#"))]
+    assert pkgs and all("==" in p for p in pkgs)
+    blocks = req.split("\n" + "".join([]))
+    assert req.count("--hash=sha256:") >= len(pkgs)
+    for name in [p.split("==")[0] for p in pkgs]:
+        part = req.split(name + "==", 1)[1].split("\n\n")[0]
+        assert "--hash=sha256:" in part.split("\n", 2)[1], name
+    assert "--require-hashes" in (APP.parent / "Dockerfile").read_text()

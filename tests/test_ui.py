@@ -167,7 +167,7 @@ def test_feed_add_validate_remove(page, app_url, site):
     page.get_by_role("tab", name="Setup").click()
     page.get_by_label("Feed link").fill(f"{site}/good.html")
     page.get_by_role("button", name="Add feed").click()
-    expect(page.locator("#feedmsg")).to_have_text("This link isn't an RSS or Atom feed")
+    expect(page.locator("#feedmsg")).to_have_text("Neither a feed nor a page with giveaway links")
     page.get_by_label("Feed link").fill(f"{site}/feed.xml")
     page.get_by_role("button", name="Add feed").click()
     expect(page.locator("#feedmsg")).to_contain_text("Added. Test-Gewinnspiele: 1 entries")

@@ -6,7 +6,7 @@ The detection is tuned for German giveaways and mails and also understands Engli
 
 ## What it does
 
-- **Finds giveaways:** reads RSS feeds (Google Alerts works well) and gives every page a legit score from 0 to 100. It checks for an imprint, terms and conditions and a privacy policy, and spots red flags like paid SMS, subscription traps, entry services or data sharing with ad partners. Dodgy giveaways go to *Filtered out*.
+- **Finds giveaways:** built-in directories (Supergewinne.de, Gewinnspielverzeichnis.de, mydealz), plus any RSS feed or directory page you add, and gives every page a legit score from 0 to 100. It checks for an imprint, terms and conditions and a privacy policy, and spots red flags like paid SMS, subscription traps, entry services or data sharing with ad partners. Dodgy giveaways go to *Filtered out*.
 - **Tracks end dates:** reads the closing date, re-checks new and entered giveaways regularly (still running? page gone? says “ended”?) and shows the state on each ticket.
 - **Follows the real link:** feed entries often point to news or directory pages. The add-on follows their “Zum Gewinnspiel” link and rates the actual giveaway.
 - **Auto-fill script (Tampermonkey):** fills the form as soon as you open a giveaway from the add-on and marks it as entered when you submit. You only solve the captcha, tick the boxes and tap submit. It only fills legit giveaways on their own website over HTTPS and never touches hidden fields.
@@ -65,7 +65,8 @@ Many giveaway directories also offer RSS feeds. Links you find yourself can be p
 ## Development and tests
 
 ```bash
-pip install -r contest_assistant/app/requirements.txt pytest playwright
+pip install --require-hashes -r contest_assistant/app/requirements.txt
+pip install pytest pyyaml playwright
 python -m playwright install chromium
 python -m pytest tests
 ```

@@ -15,7 +15,7 @@ def normalize_date(v):
 def options():
     """The add-on options from the Configuration tab."""
     try:
-        with open(OPTIONS_PATH, encoding="utf-8") as f:
+        with open(os.environ.get("OPTIONS_PATH", OPTIONS_PATH), encoding="utf-8") as f:
             cfg = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {}

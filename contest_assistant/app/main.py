@@ -572,6 +572,27 @@ def remove_feed():
     return jsonify({"ok": True})
 
 
+@app.get("/api/sources")
+def get_sources():
+    off = set(store.get_setting("sources_off", []) or [])
+    builtin_on = config.options().get("builtin_sources", True) is not False
+    return jsonify({"builtin_enabled": builtin_on,
+                    "builtin": [dict(s, on=s["key"] not in off) for s in finder.BUILTIN_SOURCES]})
+
+
+@app.post("/api/sources/<key>")
+def toggle_source(key):
+    if key not in {s["key"] for s in finder.BUILTIN_SOURCES}:
+        abort(404)
+    off = set(store.get_setting("sources_off", []) or [])
+    if body().get("on"):
+        off.discard(key)
+    else:
+        off.add(key)
+    store.set_setting("sources_off", sorted(off))
+    return jsonify({"ok": True})
+
+
 @app.get("/api/blocked-words")
 def get_blocked():
     return jsonify(_list_setting("blocked_words"))

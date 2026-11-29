@@ -10,7 +10,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r contest_assistant/app/requirements.txt pytest playwright
+      - run: pip install --require-hashes -r contest_assistant/app/requirements.txt
+      - run: pip install pytest pyyaml playwright
       - run: python -m playwright install --with-deps chromium
       - run: python -m pytest tests -v
       - uses: actions/upload-artifact@v4
