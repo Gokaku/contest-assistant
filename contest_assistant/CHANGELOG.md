@@ -4,6 +4,7 @@
 
 - New look in the Onyx design language: matt black, Manrope, capsule controls, blue for actions and times, green for wins, yellow for warnings, glass summary with your numbers at the top.
 - One highlighted value per ticket; states always shown as text too.
+- Rubber stamp keeps its look (tilted, double border when won), now in Onyx blue and green.
 - Fill in bookmark message and field highlight in Onyx colours.
 
 ## 1.1.1
