@@ -11,13 +11,13 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-APP = ROOT / "gewinnspiel_assistent" / "app"
+APP = ROOT / "contest_assistant" / "app"
 SITES = Path(__file__).resolve().parent / "sites"
 
-PROFILE = {"anrede": "Herr", "vorname": "Max", "nachname": "Muster", "email": "max.gs@example.de",
-           "strasse": "Hauptstraße", "hausnummer": "5", "plz": "12345", "ort": "Berlin",
-           "land": "Deutschland", "telefon": "", "geburtsdatum": "1990-04-07",
-           "mindest_score": 60, "feeds": [], "suche_intervall_stunden": 48, "mail_intervall_minuten": 720}
+PROFILE = {"salutation": "Herr", "first_name": "Max", "last_name": "Muster", "email": "max.gs@example.de",
+           "street": "Hauptstraße", "house_number": "5", "postal_code": "12345", "city": "Berlin",
+           "country": "Deutschland", "phone": "", "birth_date": "1990-04-07",
+           "min_score": 60, "feeds": [], "search_interval_hours": 48, "mail_interval_minutes": 720}
 
 
 def free_port():
@@ -37,12 +37,12 @@ def wait(url, timeout=15):
             return
         except Exception:
             time.sleep(0.2)
-    raise RuntimeError(f"{url} nicht erreichbar")
+    raise RuntimeError(f"{url} not reachable")
 
 
 @pytest.fixture(scope="session")
 def workdir():
-    d = Path(tempfile.mkdtemp(prefix="gwa-"))
+    d = Path(tempfile.mkdtemp(prefix="ca-"))
     shutil.copytree(SITES, d / "sites")
     (d / "options.json").write_text(json.dumps(PROFILE))
     yield d

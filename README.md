@@ -1,68 +1,70 @@
-# Gewinnspiel-Assistent für Home Assistant
+# Contest Assistant for Home Assistant
 
-Ein Home-Assistant-Add-on, das seriöse Gewinnspiele für dich findet, Formulare vorausfüllt und dein Gewinnspiel-Postfach überwacht. Es arbeitet **halbautomatisch**: Captcha, Teilnahmebedingungen und das Absenden erledigst du selbst. So bleiben deine Teilnahmen gültig, denn die meisten Teilnahmebedingungen verbieten automatisierte Einträge.
+A Home Assistant add-on that finds legit giveaways, pre-fills their entry forms and watches your contest inbox for wins. It's **semi-automatic** on purpose: you solve the captcha, accept the terms and hit submit yourself. That keeps your entries valid, since most official rules ban automated entries.
 
-## Was es kann
+The detection is tuned for German giveaways and mails and also understands English ones.
 
-- **Gewinnspiele finden:** liest RSS-Feeds (z. B. Google Alerts) und bewertet jede Seite mit einem Seriositäts-Score von 0 bis 100. Es prüft Impressum, Teilnahmebedingungen und Datenschutz und erkennt Warnzeichen wie kostenpflichtige SMS, Abo-Fallen, Eintragungsdienste oder Datenweitergabe an Werbepartner. Unseriöses landet unter „Aussortiert“.
-- **Laufzeit verfolgen:** erkennt den Teilnahmeschluss, prüft alle offenen und angemeldeten Gewinnspiele regelmäßig nach (läuft es noch, ist die Seite weg, steht dort „beendet“?) und zeigt den Status auf jedem Los.
-- **Ausfüll-Lesezeichen:** trägt Name, Adresse, Mail und Geburtsdatum per Klick ins Formular ein, schickt aber nichts ab.
-- **Teilnahmen merken:** Status „Neu“, „Angemeldet“, „Gewonnen“, „Abgelaufen“ und „Aussortiert“, mit Anmeldedatum und Ergebnis.
-- **Postfach überwachen (IMAP, nur lesend):** erkennt Gewinn-Mails, Absagen („leider nicht gewonnen“), Bestätigungs-Mails (Double-Opt-in) und **Fake-Gewinnmails** (Gebühren, Paysafecard, Bankdaten, Zeitdruck, Kurzlinks). Mails werden über die Absender-Domain deinen Teilnahmen zugeordnet. Bei einem Treffer wird das Ergebnis am Los eingetragen.
-- **Benachrichtigungen:** schickt eine Push-Nachricht an dein Handy (`notify_service`) und eine Home-Assistant-Benachrichtigung.
-- **Sensoren:** `sensor.gewinnspiele_neu`, `sensor.gewinnspiele_teilgenommen`, `sensor.gewinnspiele_gewonnen` und `sensor.gewinnspiele_gewinn_mails` für dein Dashboard.
+## What it does
 
-## Installation
+- **Finds giveaways:** reads RSS feeds (Google Alerts works well) and gives every page a legit score from 0 to 100. It checks for an imprint, terms and conditions and a privacy policy, and spots red flags like paid SMS, subscription traps, entry services or data sharing with ad partners. Dodgy giveaways go to *Filtered out*.
+- **Tracks end dates:** reads the closing date, re-checks new and entered giveaways regularly (still running? page gone? says “ended”?) and shows the state on each ticket.
+- **Fill in bookmark:** types your name, address, email and birth date into the form with one tap. It never submits anything.
+- **Tracks your entries:** *New*, *Entered*, *Won*, *Expired* and *Filtered out*, with the date you entered and the result.
+- **Watches your inbox (IMAP, read-only):** recognises win mails, rejections, confirmation mails (double opt-in) and **fake win mails** (fees, gift cards, bank details, time pressure, short links). Mails are matched to your entries by sender domain, and the result is set on the ticket.
+- **Notifications:** push to your phone (`notify_service`) and a Home Assistant notification.
+- **Sensors:** `sensor.contest_assistant_new`, `sensor.contest_assistant_entered`, `sensor.contest_assistant_won` and `sensor.contest_assistant_win_mails` for your dashboard.
 
-1. In Home Assistant: **Einstellungen → Add-ons → Add-on-Store → ⋮ → Repositories**, dann die URL dieses GitHub-Repos hinzufügen.
-   Alternativ kopierst du den Ordner `gewinnspiel_assistent` per Samba nach `/addons/` und lädst den Store neu.
-2. Den **Gewinnspiel-Assistent** installieren.
-3. Im Tab **Konfiguration** deine Daten, die IMAP-Zugangsdaten und die Feeds eintragen (siehe unten), dann starten.
-4. Den Eintrag **Gewinnspiele** in der Seitenleiste öffnen und unter **Einrichtung** das Lesezeichen anlegen.
+## Install
 
-## Konfiguration
+1. In Home Assistant go to **Settings → Add-ons → Add-on Store → ⋮ → Repositories** and add `https://github.com/Gokaku/contest-assistant`.
+   Or copy the `contest_assistant` folder to `/addons/` via Samba and reload the store.
+2. Install **Contest Assistant**.
+3. In the **Configuration** tab, fill in your details, IMAP login and feeds (see below), then start it.
+4. Open **Contests** in the sidebar and set up the bookmark under **Setup**.
 
-| Option | Bedeutung |
+## Configuration
+
+| Option | What it's for |
 |---|---|
-| `anrede` … `geburtsdatum` | Deine Daten fürs Ausfüllen. Das Geburtsdatum im Format `JJJJ-MM-TT`. Die Telefonnummer am besten leer lassen. |
-| `email` | Am besten eine **eigene Adresse nur für Gewinnspiele**. |
-| `imap_server`, `imap_port`, `imap_benutzer`, `imap_passwort` | Zugang zu diesem Postfach. GMX: `imap.gmx.net`, web.de: `imap.web.de`, Gmail: `imap.gmail.com` (mit App-Passwort). |
-| `imap_ordner` | Zu prüfende Ordner. **Unbedingt den Spam-Ordner ergänzen** (GMX: `Spamverdacht`, Gmail: `[Gmail]/Spam`). |
-| `feeds` | RSS-Feeds mit Gewinnspielen, siehe unten. |
-| `sperrwoerter` | Gewinnspiele mit diesen Wörtern im Titel werden aussortiert. |
-| `mindest_score` | Ab welchem Score ein Gewinnspiel unter „Neu“ erscheint (Standard: 60). |
-| `notify_service` | z. B. `notify.mobile_app_dein_handy` für Push-Nachrichten. |
+| `salutation` … `birth_date` | Your details for filling in forms. Use the salutation the forms expect (e.g. `Herr`/`Frau`). Birth date as `YYYY-MM-DD`. Best leave `phone` empty. |
+| `email` | Ideally a **separate address just for giveaways**. |
+| `imap_server`, `imap_port`, `imap_user`, `imap_password` | Login for that inbox. GMX: `imap.gmx.net`, web.de: `imap.web.de`, Gmail: `imap.gmail.com` (with an app password). |
+| `imap_folders` | Folders to check. **Add the spam folder** (GMX: `Spamverdacht`, Gmail: `[Gmail]/Spam`). |
+| `feeds` | RSS feeds with giveaways, see below. |
+| `blocked_words` | Giveaways with these words in the title are filtered out. |
+| `min_score` | Minimum legit score for a giveaway to show under *New* (default 60). |
+| `notify_service` | e.g. `notify.mobile_app_your_phone` for push notifications. |
 
-### Woher die Feeds kommen
+### Where feeds come from
 
-Die einfachste Quelle ist **Google Alerts**:
+The easiest source is **Google Alerts**:
 
-1. Auf google.de/alerts einen Alert anlegen, z. B. `Gewinnspiel Teilnahmebedingungen` oder `"Gewinnspiel" "Teilnahmeschluss"`.
-2. Unter Optionen „Senden an: **RSS-Feed**“ wählen.
-3. Die Feed-URL kopieren und unter `feeds` eintragen.
+1. On google.com/alerts create an alert, e.g. `Gewinnspiel Teilnahmebedingungen` or `"Gewinnspiel" "Teilnahmeschluss"`.
+2. Under options choose “Deliver to: **RSS feed**”.
+3. Copy the feed URL into `feeds`.
 
-Viele Gewinnspiel-Verzeichnisse bieten ebenfalls RSS-Feeds an. Links, die du selbst findest, kannst du unter „Neu“ einfügen und prüfen lassen.
+Many giveaway directories also offer RSS feeds. Links you find yourself can be pasted under *New* to get checked.
 
-## Sicherheit
+## Safety
 
-- Die Oberfläche ist nur über Home Assistant (Ingress) erreichbar. Der Server nimmt nur Anfragen vom Ingress-Proxy an.
-- Das Postfach wird nur gelesen. Mails werden nicht als gelesen markiert, verschoben oder gelöscht.
-- Echte Gewinne kosten nie Geld. Bei Gebühren, Versandkosten oder Fragen nach Bankdaten handelt es sich um Betrug.
+- The UI is only reachable through Home Assistant (ingress). The server only accepts requests from the ingress proxy.
+- The inbox is only read. Mails are never marked as read, moved or deleted.
+- Real prizes never cost money. Anyone asking for fees, shipping costs or bank details is running a scam.
 
-## Entwicklung und Tests
+## Development and tests
 
 ```bash
-pip install -r gewinnspiel_assistent/app/requirements.txt pytest playwright
+pip install -r contest_assistant/app/requirements.txt pytest playwright
 python -m playwright install chromium
 python -m pytest tests
 ```
 
-Die Tests starten eine lokale Testseite und das Add-on mit einer Testdatenbank. Sie prüfen die Seriositäts-Bewertung, die Laufzeit-Erkennung, die Mail-Auswertung, die Oberfläche mit Playwright (Mobil-Viewport) und das Ausfüll-Lesezeichen auf einem echten Formular. Screenshots landen in `tests/screenshots/`.
+The tests start a local test site and the add-on with a test database. They cover the legit score, end-date detection, mail classification, the UI with Playwright (mobile viewport) and the fill-in bookmark on a real form. Screenshots go to `tests/screenshots/`.
 
-Lokal starten ohne Home Assistant:
+Run it locally without Home Assistant:
 
 ```bash
-cd gewinnspiel_assistent/app
-ALLOW_ALL=1 DB_PATH=/tmp/gs.db OPTIONS_PATH=/pfad/zu/options.json python main.py
+cd contest_assistant/app
+ALLOW_ALL=1 DB_PATH=/tmp/contests.db OPTIONS_PATH=/path/to/options.json python main.py
 # → http://localhost:8099
 ```

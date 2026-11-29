@@ -1,4 +1,7 @@
-"""Prüft das Gewinnspiel-Postfach per IMAP (nur lesend) auf Gewinne, Bestätigungen und Fake-Mails."""
+"""Checks the contest inbox via IMAP (read-only) for wins, losses, confirmations and fake win mails.
+
+Patterns cover German and English mails.
+"""
 import email
 import imaplib
 import json
@@ -17,17 +20,17 @@ import store
 
 log = logging.getLogger("mail")
 
+LOSE = re.compile(
+    r"leider\s+(nicht|kein)(e)?\s+(gewonnen|gewinn|glück)|nicht\s+unter\s+den\s+gewinnern"
+    r"|(sie|du)\s+(hast|haben)\s+(leider\s+)?nicht\s+gewonnen|nicht\s+gewonnen"
+    r"|(you|you've)\s+(have\s+)?not\s+won|not\s+(been\s+)?selected\s+as\s+(a|the)\s+winner",
+    re.I,
+)
 WIN = re.compile(
     r"\bgewonnen\b|gewinnbenachrichtigung|gewinnmitteilung"
     r"|\bgewinner(in)?\b.{0,40}(sind sie|bist du|ermittelt|ausgelost|gezogen)"
     r"|(sie sind|du bist) (einer der |eine der |unser(e)? )?gewinner"
     r"|you('ve| have)? won|\bwinner\b",
-    re.I,
-)
-LOSE = re.compile(
-    r"leider\s+(nicht|kein)(e)?\s+(gewonnen|gewinn|glück)|nicht\s+unter\s+den\s+gewinnern"
-    r"|(sie|du)\s+(hast|haben)\s+(leider\s+)?nicht\s+gewonnen|nicht\s+gewonnen"
-    r"|(you|you've)\s+(have\s+)?not\s+won|not\s+(been\s+)?selected\s+as\s+(a|the)\s+winner",
     re.I,
 )
 CONFIRM = re.compile(
@@ -36,16 +39,17 @@ CONFIRM = re.compile(
     re.I,
 )
 STRONG = [
-    (r"(bearbeitungs|zoll|freischalt|aktivierungs|überweisungs)geb(ü|ue)hr", "Verlangt eine Gebühr"),
-    (r"versandkosten.{0,40}(zahl|überweis|begleich)", "Du sollst Versandkosten zahlen"),
-    (r"paysafe|bitcoin|western union|moneygram|(itunes|google.?play|amazon).{0,10}(karte|gutschein).{0,40}(kauf|code)",
-     "Ungewöhnliche Zahlungsart"),
-    (r"\b(iban|kreditkarten?(daten|nummer)?|pin|tan)\b.{0,60}(angeben|eingeben|mitteilen|bestätigen|senden)",
-     "Fragt Bank-/Kartendaten ab"),
+    (r"(bearbeitungs|zoll|freischalt|aktivierungs|überweisungs)geb(ü|ue)hr|processing fee|customs fee",
+     "Asks for a fee"),
+    (r"versandkosten.{0,40}(zahl|überweis|begleich)|pay.{0,20}shipping", "Wants you to pay shipping"),
+    (r"paysafe|bitcoin|western union|moneygram|(itunes|google.?play|amazon).{0,10}(karte|gutschein|gift ?card)"
+     r".{0,40}(kauf|code|buy)", "Unusual payment method"),
+    (r"\b(iban|kreditkarten?(daten|nummer)?|credit card|pin|tan)\b.{0,60}"
+     r"(angeben|eingeben|mitteilen|bestätigen|senden|enter|provide|confirm)", "Asks for bank or card details"),
 ]
 WEAK = [
-    (r"innerhalb\s+von\s+(\d+|vierundzwanzig|achtundvierzig)\s+(stunden|std)", "Zeitdruck"),
-    (r"(bit\.ly|tinyurl\.com|t\.co|cutt\.ly|rb\.gy|is\.gd)/", "Kurzlinks"),
+    (r"innerhalb\s+von\s+(\d+|vierundzwanzig|achtundvierzig)\s+(stunden|std)|within\s+\d+\s+hours", "Time pressure"),
+    (r"(bit\.ly|tinyurl\.com|t\.co|cutt\.ly|rb\.gy|is\.gd)/", "Short links"),
 ]
 FREEMAIL = {"gmail.com", "googlemail.com", "outlook.com", "outlook.de", "hotmail.com", "hotmail.de", "live.com",
             "gmx.de", "gmx.net", "web.de", "yahoo.com", "yahoo.de", "t-online.de", "aol.com", "icloud.com"}
@@ -91,33 +95,32 @@ def body_text(msg):
 
 def classify(sender_addr, subject, text, links):
     hay = f"{subject}\n{text[:8000]}"
-    kind = "sonstige"
+    kind = "other"
     if LOSE.search(hay):
-        kind = "verloren"
+        kind = "lost"
     elif WIN.search(hay):
-        kind = "gewinn"
+        kind = "win"
     elif CONFIRM.search(hay):
-        kind = "bestaetigung"
+        kind = "confirmation"
 
     flags, strong = [], 0
-    if kind != "sonstige":
+    if kind != "other":
         for pat, label in STRONG:
             if re.search(pat, hay, re.I):
                 flags.append(label)
                 strong += 1
         weak = [label for pat, label in WEAK if re.search(pat, hay + " " + " ".join(links), re.I)]
-        sender_dom = base_domain(sender_addr.split("@")[-1])
-        if kind == "gewinn" and sender_dom in FREEMAIL:
-            weak.append("Absender nutzt Freemail-Adresse")
+        if kind == "win" and base_domain(sender_addr.split("@")[-1]) in FREEMAIL:
+            weak.append("Sender uses a free mail address")
         flags += weak
-        if kind == "gewinn" and (strong or len(weak) >= 2):
-            kind = "verdacht"
+        if kind == "win" and (strong or len(weak) >= 2):
+            kind = "suspicious"
 
-    # Zuordnung zu einem Gewinnspiel, an dem du teilgenommen hast
+    # match to a giveaway you entered
     giveaway = None
-    if kind != "sonstige":
+    if kind != "other":
         doms = {base_domain(sender_addr.split("@")[-1])} | {base_domain(urlparse(u).hostname) for u in links[:200]}
-        for g in store.q("SELECT id, title, domain FROM giveaways WHERE status IN ('teilgenommen','gewonnen')"):
+        for g in store.q("SELECT id, title, domain FROM giveaways WHERE status IN ('entered','won')"):
             if base_domain(g["domain"]) in doms:
                 giveaway = g
                 break
@@ -129,43 +132,43 @@ def handle(key, msg):
     subject = _dh(msg.get("Subject"))
     text, links = body_text(msg)
     kind, flags, gw = classify(addr or "", subject, text, links)
-    snippet = re.sub(r"\s+", " ", text)[:300] if kind != "sonstige" else ""
+    snippet = re.sub(r"\s+", " ", text)[:300] if kind != "other" else ""
     store.x(
         "INSERT OR IGNORE INTO mails(uid,sender,subject,date,kind,flags,giveaway_id,snippet,seen_at) "
         "VALUES(?,?,?,?,?,?,?,?,?)",
         (key, f"{name} <{addr}>" if name else addr, subject, msg.get("Date"), kind,
          json.dumps(flags, ensure_ascii=False), gw["id"] if gw else None, snippet, time.time()),
     )
-    if gw and kind == "gewinn":
-        store.x("UPDATE giveaways SET status='gewonnen', ergebnis='gewinn gemeldet', ergebnis_at=? WHERE id=?",
+    if gw and kind == "win":
+        store.x("UPDATE giveaways SET status='won', result='win reported', result_at=? WHERE id=?",
                 (time.time(), gw["id"]))
-    elif gw and kind == "verloren":
-        store.x("UPDATE giveaways SET ergebnis='nicht gewonnen', ergebnis_at=? WHERE id=? AND ergebnis='offen'",
+    elif gw and kind == "lost":
+        store.x("UPDATE giveaways SET result='not won', result_at=? WHERE id=? AND result='open'",
                 (time.time(), gw["id"]))
-    zu = f"\nGewinnspiel: {gw['title']}" if gw else "\n(Keinem deiner Gewinnspiele zugeordnet – genau prüfen!)"
-    if kind == "gewinn":
-        notify.send("🎉 Möglicher Gewinn!", f"{subject}\nVon: {addr}{zu}", tag="gewinn")
-    elif kind == "verdacht":
-        notify.send("⚠️ Verdächtige Gewinn-Mail", f"{subject}\nVon: {addr}\nWarnzeichen: {', '.join(flags)}\n"
-                    "Nichts bezahlen, keine Bankdaten angeben!", tag="verdacht")
-    elif kind == "bestaetigung":
-        notify.send("✉️ Teilnahme bestätigen", f"{subject}\nVon: {addr}\nBitte den Bestätigungslink in der Mail "
-                    "anklicken, sonst zählt die Teilnahme oft nicht.", tag="bestaetigung")
+    match = f"\nGiveaway: {gw['title']}" if gw else "\n(Not matched to any of your giveaways – check carefully!)"
+    if kind == "win":
+        notify.send("🎉 Possible win!", f"{subject}\nFrom: {addr}{match}", tag="win")
+    elif kind == "suspicious":
+        notify.send("⚠️ Suspicious win mail", f"{subject}\nFrom: {addr}\nWarning signs: {', '.join(flags)}\n"
+                    "Don't pay anything and don't share bank details.", tag="suspicious")
+    elif kind == "confirmation":
+        notify.send("✉️ Confirm your entry", f"{subject}\nFrom: {addr}\nOpen the confirmation link in the mail, "
+                    "otherwise your entry often doesn't count.", tag="confirmation")
 
 
 def run(cfg):
-    host, user, pw = cfg.get("imap_server"), cfg.get("imap_benutzer"), cfg.get("imap_passwort")
+    host, user, pw = cfg.get("imap_server"), cfg.get("imap_user"), cfg.get("imap_password")
     if not (host and user and pw):
-        return {"hinweis": "IMAP nicht eingerichtet"}
-    since = (datetime.now() - timedelta(days=int(cfg.get("mail_tage", 14)))).strftime("%d-%b-%Y")
+        return {"note": "IMAP not set up"}
+    since = (datetime.now() - timedelta(days=int(cfg.get("mail_days", 14)))).strftime("%d-%b-%Y")
     checked = 0
     M = imaplib.IMAP4_SSL(host, int(cfg.get("imap_port") or 993), timeout=30)
     try:
         M.login(user, pw)
-        for folder in cfg.get("imap_ordner") or ["INBOX"]:
+        for folder in cfg.get("imap_folders") or ["INBOX"]:
             typ, _ = M.select(f'"{folder}"', readonly=True)
             if typ != "OK":
-                log.warning("Ordner %s nicht gefunden", folder)
+                log.warning("Folder %s not found", folder)
                 continue
             typ, data = M.uid("search", None, "SINCE", since)
             if typ != "OK" or not data or not data[0]:
@@ -184,4 +187,4 @@ def run(cfg):
             M.logout()
         except Exception:  # noqa: BLE001
             pass
-    return {"neue_mails": checked}
+    return {"new_mails": checked}

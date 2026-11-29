@@ -3,8 +3,11 @@ import os
 import sqlite3
 import threading
 
-DB_PATH = os.environ.get("DB_PATH", "/data/gewinnspiele.db")
+DB_PATH = os.environ.get("DB_PATH", "/data/contests.db")
 
+# status:  new | entered | won | ignored | expired | filtered
+# active:  running | ended | unknown
+# result:  open | win reported | not won | no message
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS giveaways(
   id INTEGER PRIMARY KEY,
@@ -17,9 +20,13 @@ CREATE TABLE IF NOT EXISTS giveaways(
   score INTEGER,
   flags TEXT,
   good TEXT,
-  status TEXT DEFAULT 'neu',
+  status TEXT DEFAULT 'new',
   found_at REAL,
-  entered_at REAL
+  entered_at REAL,
+  active TEXT DEFAULT 'unknown',
+  checked_at REAL,
+  result TEXT DEFAULT 'open',
+  result_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_gw_status ON giveaways(status);
 CREATE INDEX IF NOT EXISTS idx_gw_final ON giveaways(url_final);
@@ -48,12 +55,6 @@ def _db():
         _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
-        cols = {r[1] for r in _conn.execute("PRAGMA table_info(giveaways)")}
-        for col, typ in (("active", "TEXT DEFAULT 'unbekannt'"), ("checked_at", "REAL"),
-                         ("ergebnis", "TEXT DEFAULT 'offen'"), ("ergebnis_at", "REAL")):
-            if col not in cols:
-                _conn.execute(f"ALTER TABLE giveaways ADD COLUMN {col} {typ}")
-        _conn.commit()
     return _conn
 
 
@@ -89,16 +90,15 @@ def x(sql, args=()):
 
 def expire():
     today = "date('now','localtime')"
-    x(f"UPDATE giveaways SET active='beendet' WHERE ends IS NOT NULL AND ends < {today}")
-    x("UPDATE giveaways SET status='abgelaufen' WHERE status='neu' AND active='beendet'")
-    # 45 Tage nach Ende ohne Gewinn-Mail → vermutlich nicht gewonnen
-    x(f"UPDATE giveaways SET ergebnis='keine Nachricht' WHERE status='teilgenommen' AND ergebnis='offen' "
-      f"AND ends IS NOT NULL AND ends < date('now','localtime','-45 days')")
+    x(f"UPDATE giveaways SET active='ended' WHERE ends IS NOT NULL AND ends < {today}")
+    x("UPDATE giveaways SET status='expired' WHERE status='new' AND active='ended'")
+    # 45 days after the end without a win mail → probably not won
+    x("UPDATE giveaways SET result='no message' WHERE status='entered' AND result='open' "
+      "AND ends IS NOT NULL AND ends < date('now','localtime','-45 days')")
 
 
 def counts():
     out = {r["status"]: r["n"] for r in q("SELECT status, COUNT(*) AS n FROM giveaways GROUP BY status")}
-    out["mail_gewinn"] = q("SELECT COUNT(*) AS n FROM mails WHERE kind='gewinn'", one=True)["n"]
-    out["mail_bestaetigung"] = q("SELECT COUNT(*) AS n FROM mails WHERE kind='bestaetigung'", one=True)["n"]
-    out["mail_verdacht"] = q("SELECT COUNT(*) AS n FROM mails WHERE kind='verdacht'", one=True)["n"]
+    for kind in ("win", "confirmation", "suspicious", "lost"):
+        out[f"mail_{kind}"] = q("SELECT COUNT(*) AS n FROM mails WHERE kind=?", (kind,), one=True)["n"]
     return out

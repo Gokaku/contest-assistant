@@ -1,0 +1,66 @@
+name: Contest Assistant
+version: "1.0.0"
+slug: contest_assistant
+description: Finds legit giveaways, pre-fills entry forms and watches your inbox for wins.
+url: https://github.com/Gokaku/contest-assistant
+arch:
+  - aarch64
+  - amd64
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:gift-outline
+panel_title: Contests
+homeassistant_api: true
+options:
+  salutation: ""
+  first_name: ""
+  last_name: ""
+  email: ""
+  street: ""
+  house_number: ""
+  postal_code: ""
+  city: ""
+  country: ""
+  phone: ""
+  birth_date: ""
+  imap_server: "imap.gmx.net"
+  imap_port: 993
+  imap_user: ""
+  imap_password: ""
+  imap_folders:
+    - INBOX
+  mail_days: 14
+  feeds: []
+  blocked_words: []
+  min_score: 60
+  search_interval_hours: 6
+  mail_interval_minutes: 10
+  notify_service: ""
+schema:
+  salutation: str?
+  first_name: str?
+  last_name: str?
+  email: str?
+  street: str?
+  house_number: str?
+  postal_code: str?
+  city: str?
+  country: str?
+  phone: str?
+  birth_date: match(^(\d{4}-\d{2}-\d{2})?$)?
+  imap_server: str?
+  imap_port: port
+  imap_user: str?
+  imap_password: password?
+  imap_folders:
+    - str
+  mail_days: int(1,90)
+  feeds:
+    - url
+  blocked_words:
+    - str
+  min_score: int(0,100)
+  search_interval_hours: float(0.5,48)
+  mail_interval_minutes: int(2,720)
+  notify_service: str?

@@ -1,25 +1,25 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gewinnspiel-Assistent</title>
+<title>Contest Assistant</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Courier+Prime:wght@700&display=swap" rel="stylesheet">
 <style>
   :root{
-    --ink:#0f2a2e;          /* Hintergrund: tiefes Petrol */
-    --ink-2:#173a3f;        /* Flächen */
+    --ink:#0f2a2e;          /* background: deep petrol */
+    --ink-2:#173a3f;        /* surfaces */
     --ink-line:#2a5258;
-    --foam:#d4ebe7;         /* Text auf Petrol */
+    --foam:#d4ebe7;         /* text on petrol */
     --foam-mut:#8fb3ad;
-    --paper:#ffdccd;        /* Los offen: Rosa */
-    --paper-in:#ffeea0;     /* Los angemeldet: Gelb */
-    --paper-off:#d6d3cc;    /* Los beendet: Grau */
-    --type:#2b1d18;         /* Schrift auf Los */
+    --paper:#ffdccd;        /* open ticket: rose */
+    --paper-in:#ffeea0;     /* entered ticket: yellow */
+    --paper-off:#d6d3cc;    /* ended ticket: grey */
+    --type:#2b1d18;         /* text on ticket */
     --type-mut:#6b5249;
-    --stamp:#c4122f;        /* Gummistempel */
+    --stamp:#c4122f;        /* rubber stamp */
     --ok:#1f6b45;
     --f-display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif;
     --f-body:"Atkinson Hyperlegible",ui-sans-serif,system-ui,sans-serif;
@@ -44,7 +44,7 @@
   nav button[aria-selected=true]{color:#fff;border-color:var(--paper)}
   nav .n{font:700 13px var(--f-body);margin-left:6px;opacity:.75}
 
-  /* Los */
+  /* ticket */
   .ticket{position:relative;display:grid;grid-template-columns:1fr 92px;background:var(--paper);color:var(--type);
     border-radius:6px;margin:0 0 16px;overflow:hidden}
   .ticket.in{background:var(--paper-in)}
@@ -77,7 +77,7 @@
   .b.quiet{border-color:transparent;text-decoration:underline;text-underline-offset:3px;padding-inline:6px}
   .b:hover{filter:brightness(.92)}
 
-  /* Stempel: das eine laute Element */
+  /* stamp: the one loud element */
   .stamp{position:absolute;right:102px;top:9px;transform:rotate(-7deg);pointer-events:none;
     font:800 16px/1 var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--stamp);
     border:3px solid var(--stamp);border-radius:6px;padding:6px 10px;opacity:.82;mix-blend-mode:multiply}
@@ -104,7 +104,7 @@
   .empty strong{display:block;font:800 22px var(--f-display);color:var(--foam);margin-bottom:6px}
 
   .mail{border-left:6px solid var(--foam-mut);background:var(--ink-2);border-radius:0 8px 8px 0;padding:14px 16px;margin-bottom:12px}
-  .mail.gewinn{border-color:#3ecf7e}.mail.verdacht{border-color:var(--stamp)}.mail.bestaetigung{border-color:var(--paper-in)}.mail.verloren{border-color:#6c7c7a}
+  .mail.win{border-color:#3ecf7e}.mail.suspicious{border-color:var(--stamp)}.mail.confirmation{border-color:var(--paper-in)}.mail.lost{border-color:#6c7c7a}
   .m-kind{font:800 15px var(--f-display);color:#fff}
   .m-subj{font-weight:700;margin:4px 0;color:var(--foam)}
   .m-meta{font-size:14px;color:var(--foam-mut)}
@@ -137,17 +137,17 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Deine Lose</h1>
-    <p class="summary" id="summary" aria-live="polite">Lade …</p>
+    <h1>Your tickets</h1>
+    <p class="summary" id="summary" aria-live="polite">Loading …</p>
   </header>
   <nav id="nav" role="tablist">
-    <button role="tab" data-t="neu" aria-selected="true">Neu<span class="n" data-c="neu"></span></button>
-    <button role="tab" data-t="teilgenommen" aria-selected="false">Angemeldet<span class="n" data-c="teilgenommen"></span></button>
-    <button role="tab" data-t="gewonnen" aria-selected="false">Gewonnen<span class="n" data-c="gewonnen"></span></button>
-    <button role="tab" data-t="mails" aria-selected="false">Postfach</button>
-    <button role="tab" data-t="abgelaufen" aria-selected="false">Abgelaufen</button>
-    <button role="tab" data-t="gefiltert" aria-selected="false">Aussortiert</button>
-    <button role="tab" data-t="setup" aria-selected="false">Einrichtung</button>
+    <button role="tab" data-t="new" aria-selected="true">New<span class="n" data-c="new"></span></button>
+    <button role="tab" data-t="entered" aria-selected="false">Entered<span class="n" data-c="entered"></span></button>
+    <button role="tab" data-t="won" aria-selected="false">Won<span class="n" data-c="won"></span></button>
+    <button role="tab" data-t="mails" aria-selected="false">Inbox</button>
+    <button role="tab" data-t="expired" aria-selected="false">Expired</button>
+    <button role="tab" data-t="filtered" aria-selected="false">Filtered out</button>
+    <button role="tab" data-t="setup" aria-selected="false">Setup</button>
   </nav>
   <main id="main"></main>
 </div>
@@ -157,46 +157,48 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const api = (p, o={}) => fetch('api/' + p, {headers:{'Content-Type':'application/json'}, ...o}).then(r => r.json());
-let tab = 'neu';
+let tab = 'new';
 
 const today = () => new Date().toISOString().slice(0,10);
-const fmtDate = iso => { if(!iso) return ''; const [y,m,d] = iso.split('-'); return `${d}.${m}.${y}`; };
-const fmtTs = ts => ts ? new Date(ts*1000).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}) : 'noch nie';
-const daysLeft = iso => { const d = Math.ceil((new Date(iso) - new Date(today()))/864e5); return d<=0 ? 'endet heute' : d===1 ? 'noch 1 Tag' : `noch ${d} Tage`; };
+const DF = new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', year:'numeric'});
+const fmtDate = iso => iso ? DF.format(new Date(iso + 'T12:00:00')) : '';
+const fmtDay = ts => DF.format(new Date(ts*1000));
+const fmtTs = ts => ts ? new Date(ts*1000).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}) : 'never';
+const daysLeft = iso => { const d = Math.ceil((new Date(iso) - new Date(today()))/864e5); return d<=0 ? 'Ends today' : d===1 ? 'Ends tomorrow' : `Ends in ${d} days`; };
 const plural = (n, one, many) => `${n} ${n===1 ? one : many}`;
 
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast.h); toast.h=setTimeout(()=>t.style.display='none',4500); }
 
 async function stats(){
   const s = await api('status'); const c = s.counts;
-  const neu = c.neu||0, an = c.teilgenommen||0, win = c.gewonnen||0;
-  const first = neu ? `<b>${plural(neu,'neues Gewinnspiel wartet','neue Gewinnspiele warten')}</b> auf dich` : 'Keine neuen Gewinnspiele';
-  const second = an ? plural(an,'Teilnahme läuft','Teilnahmen laufen') : 'noch keine Teilnahmen';
-  $('#summary').innerHTML = `${first}, ${second}` + (win ? `, <b>${plural(win,'Gewinn','Gewinne')}</b> bisher.` : '.');
+  const neu = c.new||0, ent = c.entered||0, win = c.won||0;
+  const first = neu ? `<b>${plural(neu,'new giveaway is','new giveaways are')}</b> waiting for you` : 'No new giveaways';
+  const second = ent ? plural(ent,'entry is running','entries are running') : 'no entries yet';
+  $('#summary').innerHTML = `${first}, ${second}` + (win ? `, <b>${plural(win,'win','wins')}</b> so far.` : '.');
   document.querySelectorAll('[data-c]').forEach(el => { const v = c[el.dataset.c]||0; el.textContent = v || ''; });
   return s;
 }
 
-function isEnded(g){ return g.active === 'beendet' || (g.ends && g.ends < today()); }
+function isEnded(g){ return g.active === 'ended' || (g.ends && g.ends < today()); }
 
 function chips(g){
   const out = [];
-  if(isEnded(g)) out.push('<li class="chip">Beendet</li>');
-  else if(g.active === 'läuft') out.push(`<li class="chip go">Läuft${g.ends ? ' bis ' + fmtDate(g.ends) + ', ' + daysLeft(g.ends) : ''}</li>`);
-  else out.push('<li class="chip">Laufzeit unklar</li>');
+  if(isEnded(g)) out.push('<li class="chip">Ended</li>');
+  else if(g.active === 'running') out.push(`<li class="chip go" ${g.ends ? `title="Ends ${fmtDate(g.ends)}"` : ''}>${g.ends ? daysLeft(g.ends) + ', ' + fmtDate(g.ends) : 'Running'}</li>`);
+  else out.push('<li class="chip">End date unknown</li>');
 
   out.push(g.entered_at
-    ? `<li class="chip go">Angemeldet am ${new Date(g.entered_at*1000).toLocaleDateString('de-DE')}</li>`
-    : '<li class="chip">Noch nicht angemeldet</li>');
+    ? `<li class="chip go">Entered on ${fmtDay(g.entered_at)}</li>`
+    : '<li class="chip">Not entered yet</li>');
 
-  if(g.entered_at || g.status === 'gewonnen'){
-    const erg = {
-      'gewinn gemeldet':'<li class="chip go">Gewinn per Mail gemeldet</li>',
-      'nicht gewonnen':'<li class="chip warn">Nicht gewonnen</li>',
-      'keine Nachricht':'<li class="chip">Keine Gewinn-Mail, vermutlich nicht gewonnen</li>'
-    }[g.ergebnis];
-    out.push(erg || (g.status === 'gewonnen' ? '<li class="chip go">Gewonnen</li>'
-      : isEnded(g) ? '<li class="chip">Wartet auf Auslosung</li>' : '<li class="chip">Ergebnis offen</li>'));
+  if(g.entered_at || g.status === 'won'){
+    const res = {
+      'win reported':'<li class="chip go">Win reported by mail</li>',
+      'not won':'<li class="chip warn">Not won</li>',
+      'no message':'<li class="chip">No win mail, probably not won</li>'
+    }[g.result];
+    out.push(res || (g.status === 'won' ? '<li class="chip go">Won</li>'
+      : isEnded(g) ? '<li class="chip">Waiting for the draw</li>' : '<li class="chip">Result open</li>'));
   }
   return `<ul class="chips">${out.join('')}</ul>`;
 }
@@ -205,56 +207,56 @@ function checks(g){
   const good = (g.good||[]).map(t => `<span>${esc(t)}</span>`);
   const bad = (g.flags||[]).map(t => `<span class="bad">${esc(t)}</span>`);
   if(!good.length && !bad.length) return '';
-  return `<div class="checks">${good.length ? 'Gefunden: ' + good.join('') : ''}${good.length && bad.length ? '. ' : ''}${bad.length ? 'Achtung: ' + bad.join('') : ''}</div>`;
+  return `<div class="checks">${good.length ? 'Found: ' + good.join('') : ''}${good.length && bad.length ? '. ' : ''}${bad.length ? 'Watch out: ' + bad.join('') : ''}</div>`;
 }
 
 function ticket(g){
   const url = esc(g.url_final || g.url);
-  const open = `<a class="b main" href="${url}" target="_blank" rel="noopener" data-testid="open">Gewinnspiel öffnen</a>`;
+  const open = `<a class="b main" href="${url}" target="_blank" rel="noopener" data-testid="open">Open giveaway</a>`;
   const actions = {
-    neu: `${open}<button class="b" data-act="enter" data-id="${g.id}">Angemeldet</button>
-          <button class="b quiet" data-act="ignore" data-id="${g.id}">Ignorieren</button>`,
-    teilgenommen: `<button class="b" data-act="won" data-id="${g.id}">Gewonnen</button>
-          <button class="b" data-act="lost" data-id="${g.id}">Nicht gewonnen</button>
-          <button class="b quiet" data-act="unenter" data-id="${g.id}">Doch nicht angemeldet</button>`,
-    gewonnen: `<button class="b quiet" data-act="unwon" data-id="${g.id}">Doch nicht gewonnen</button>`,
-    gefiltert: `${open}<button class="b" data-act="restore" data-id="${g.id}">Trotzdem anzeigen</button>`,
-    abgelaufen: ''
+    new: `${open}<button class="b" data-act="enter" data-id="${g.id}">Entered</button>
+          <button class="b quiet" data-act="ignore" data-id="${g.id}">Ignore</button>`,
+    entered: `<button class="b" data-act="won" data-id="${g.id}">Won</button>
+          <button class="b" data-act="lost" data-id="${g.id}">Not won</button>
+          <button class="b quiet" data-act="unenter" data-id="${g.id}">Not entered after all</button>`,
+    won: `<button class="b quiet" data-act="unwon" data-id="${g.id}">Not won after all</button>`,
+    filtered: `${open}<button class="b" data-act="restore" data-id="${g.id}">Show anyway</button>`,
+    expired: ''
   }[g.status] || '';
-  const cls = g.status === 'gewonnen' || g.status === 'teilgenommen' ? 'in' : isEnded(g) || g.status === 'abgelaufen' ? 'off' : '';
-  const stamp = g.status === 'gewonnen' ? '<div class="stamp won">Gewonnen</div>' : g.status === 'teilgenommen' ? '<div class="stamp">Angemeldet</div>' : '';
+  const cls = g.status === 'won' || g.status === 'entered' ? 'in' : isEnded(g) || g.status === 'expired' ? 'off' : '';
+  const stamp = g.status === 'won' ? '<div class="stamp won">Won</div>' : g.status === 'entered' ? '<div class="stamp">Entered</div>' : '';
   return `<article class="ticket ${cls}" id="g${g.id}" data-testid="ticket">
     <div class="t-body">
-      <div class="serial">Los Nr. ${String(g.id).padStart(6,'0')}</div>
+      <div class="serial">Ticket No. ${String(g.id).padStart(6,'0')}</div>
       <h3 class="t-title">${esc(g.title)}</h3>
       <div class="domain">${esc(g.domain)}</div>
       ${chips(g)}${checks(g)}
       ${actions ? `<div class="actions">${actions}</div>` : ''}
     </div>
-    <div class="t-stub" title="Seriositäts-Score von 0 bis 100">
-      <span class="score ${g.score < 60 ? 'lo' : ''}">${g.score}</span><span class="score-l">Seriosität</span>
+    <div class="t-stub" title="Legitimacy score from 0 to 100">
+      <span class="score ${g.score < 60 ? 'lo' : ''}">${g.score}</span><span class="score-l">Legit score</span>
     </div>
     ${stamp}
   </article>`;
 }
 
 const EMPTY = {
-  neu:['Gerade keine neuen Lose','Trag unter „Einrichtung“ Gewinnspiel-Feeds ein oder füge oben einen Link hinzu.'],
-  teilgenommen:['Noch keine Anmeldungen','Öffne ein neues Gewinnspiel, melde dich an und tippe dann auf „Angemeldet“.'],
-  gewonnen:['Noch nichts gewonnen','Sobald eine Gewinn-Mail kommt, landet das Los hier.'],
-  abgelaufen:['Nichts abgelaufen',''], gefiltert:['Nichts aussortiert','Unseriöse Gewinnspiele landen automatisch hier.']
+  new:['No new tickets right now','Add giveaway feeds under Setup, or paste a link above.'],
+  entered:['No entries yet','Open a new giveaway, enter it, then tap Entered.'],
+  won:['Nothing won yet','As soon as a win mail arrives, the ticket shows up here.'],
+  expired:['Nothing expired',''], filtered:['Nothing filtered out','Dodgy giveaways land here automatically.']
 };
 
 async function showGiveaways(status){
   const rows = await api('giveaways?status=' + status);
   let top = '';
-  if(status === 'neu') top = `<div class="panel">
-      <h2>Link selbst prüfen</h2>
-      <form class="row" id="addform"><input type="url" id="addurl" required placeholder="https://… Gewinnspiel-Seite" aria-label="Gewinnspiel-Link">
-      <button class="pb main" type="submit">Prüfen</button></form>
-      <p>So geht’s: Gewinnspiel öffnen, auf der Seite dein Lesezeichen „Ausfüllen“ antippen, Captcha und Häkchen selbst setzen, absenden, dann hier „Angemeldet“.</p></div>`;
-  if(status === 'teilgenommen') top = `<div class="row top">
-      <button class="pb" data-run="recheck">Laufzeiten prüfen</button><button class="pb" data-run="mail">Postfach prüfen</button></div>`;
+  if(status === 'new') top = `<div class="panel">
+      <h2>Check a link yourself</h2>
+      <form class="row" id="addform"><input type="url" id="addurl" required placeholder="https://… giveaway page" aria-label="Giveaway link">
+      <button class="pb main" type="submit">Check</button></form>
+      <p>How it works: open the giveaway, tap your Fill in bookmark on the page, solve the captcha and tick the boxes yourself, submit, then tap Entered here.</p></div>`;
+  if(status === 'entered') top = `<div class="row top">
+      <button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div>`;
   const [h, p] = EMPTY[status];
   $('#main').innerHTML = top + (rows.length ? rows.map(ticket).join('') : `<div class="empty"><strong>${h}</strong>${p}</div>`);
   const f = $('#addform'); if(f) f.onsubmit = addUrl;
@@ -263,28 +265,28 @@ async function showGiveaways(status){
 async function addUrl(e){
   e.preventDefault();
   const inp = $('#addurl'), url = inp.value.trim(); if(!url) return;
-  inp.disabled = true; toast('Seite wird geprüft …');
+  inp.disabled = true; toast('Checking the page …');
   const r = await api('giveaways', {method:'POST', body:JSON.stringify({url})});
   inp.disabled = false;
-  if(r.error) toast(r.error); else toast(r.status === 'neu' ? 'Hinzugefügt' : `Hinzugefügt, Status: ${r.status}`);
-  showGiveaways('neu'); stats();
+  if(r.error) toast(r.error); else toast(r.status === 'new' ? 'Added' : `Added as ${r.status}`);
+  showGiveaways('new'); stats();
 }
 
 async function act(btn){
   const id = btn.dataset.id, a = btn.dataset.act, card = $('#g'+id);
   if(a === 'lost'){
-    await api(`giveaways/${id}/ergebnis`, {method:'POST', body:JSON.stringify({ergebnis:'nicht gewonnen'})});
-    toast('Als „nicht gewonnen“ markiert'); return render();
+    await api(`giveaways/${id}/result`, {method:'POST', body:JSON.stringify({result:'not won'})});
+    toast('Marked as not won'); return render();
   }
-  const status = {enter:'teilgenommen', ignore:'ignoriert', won:'gewonnen', unenter:'neu', unwon:'teilgenommen', restore:'neu'}[a];
+  const status = {enter:'entered', ignore:'ignored', won:'won', unenter:'new', unwon:'entered', restore:'new'}[a];
   await api(`giveaways/${id}/status`, {method:'POST', body:JSON.stringify({status})});
   if(a === 'enter' || a === 'won'){
     card.classList.add('in');
     card.querySelector('.stamp')?.remove();
-    card.insertAdjacentHTML('beforeend', `<div class="stamp thunk ${a==='won'?'won':''}">${a==='won'?'Gewonnen':'Angemeldet'}</div>`);
-    toast(a === 'won' ? 'Als gewonnen markiert' : 'Als angemeldet markiert');
+    card.insertAdjacentHTML('beforeend', `<div class="stamp thunk ${a==='won'?'won':''}">${a==='won'?'Won':'Entered'}</div>`);
+    toast(a === 'won' ? 'Marked as won' : 'Marked as entered');
   } else {
-    toast({ignore:'Ignoriert', unenter:'Zurück bei „Neu“', unwon:'Zurück bei „Angemeldet“', restore:'Zurück bei „Neu“'}[a]);
+    toast({ignore:'Ignored', unenter:'Moved back to New', unwon:'Moved back to Entered', restore:'Moved back to New'}[a]);
   }
   card.classList.add('leaving');
   setTimeout(() => { card.remove(); if(!document.querySelector('.ticket')) render(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900);
@@ -293,52 +295,52 @@ async function act(btn){
 
 async function showMails(){
   const rows = await api('mails');
-  const label = {gewinn:'Möglicher Gewinn', verdacht:'Vorsicht, wahrscheinlich Betrug', bestaetigung:'Teilnahme bestätigen', verloren:'Nicht gewonnen'};
-  $('#main').innerHTML = `<div class="row top"><button class="pb" data-run="mail">Postfach jetzt prüfen</button></div>` +
+  const label = {win:'Possible win', suspicious:'Careful, probably a scam', confirmation:'Confirm your entry', lost:'Not won'};
+  $('#main').innerHTML = `<div class="row top"><button class="pb" data-run="mail">Check inbox now</button></div>` +
     (rows.length ? rows.map(m => `<article class="mail ${m.kind}" data-testid="mail">
       <div class="m-kind">${label[m.kind]||m.kind}</div>
       <div class="m-subj">${esc(m.subject)}</div>
-      <div class="m-meta">Von ${esc(m.sender)}</div>
-      <div class="m-meta">${m.giveaway_title ? 'Gehört zu: <b>' + esc(m.giveaway_title) + '</b>' : 'Keinem deiner Gewinnspiele zugeordnet'}</div>
-      ${(m.flags||[]).length ? `<div class="m-warn">Warnzeichen: ${m.flags.map(esc).join(', ')}</div>` : ''}
-      ${m.kind==='verdacht' ? '<div class="m-warn">Nichts bezahlen und keine Bankdaten angeben. Echte Gewinne kosten nie Geld.</div>' : ''}
+      <div class="m-meta">From ${esc(m.sender)}</div>
+      <div class="m-meta">${m.giveaway_title ? 'Belongs to: <b>' + esc(m.giveaway_title) + '</b>' : 'Not matched to any of your giveaways'}</div>
+      ${(m.flags||[]).length ? `<div class="m-warn">Warning signs: ${m.flags.map(esc).join(', ')}</div>` : ''}
+      ${m.kind==='suspicious' ? '<div class="m-warn">Don’t pay anything and don’t share bank details. Real prizes never cost money.</div>' : ''}
       <div class="m-snip">${esc(m.snippet)}</div></article>`).join('')
-    : '<div class="empty"><strong>Keine Gewinnspiel-Mails</strong>Gewinne, Bestätigungen und Absagen erscheinen hier automatisch.</div>');
+    : '<div class="empty"><strong>No contest mails</strong>Wins, confirmations and rejections show up here automatically.</div>');
 }
 
 async function showSetup(){
   const [s, bm] = await Promise.all([api('status'), api('bookmarklet')]);
   const href = 'javascript:' + encodeURIComponent(bm.code);
-  const st = k => { const x = s.state[k]; return `${fmtTs(x.last)}${x.error ? ` <span class="err">Fehler: ${esc(x.error)}</span>` : ''}`; };
+  const st = k => { const x = s.state[k]; return `${fmtTs(x.last)}${x.error ? ` <span class="err">Error: ${esc(x.error)}</span>` : ''}`; };
   $('#main').innerHTML = `
-  ${s.profil_fehlt.length ? `<div class="panel alert"><h2>Deine Daten fehlen noch</h2><p>Trag im Add-on unter „Konfiguration“ ein: <b>${s.profil_fehlt.join(', ')}</b>. Danach Add-on neu starten.</p></div>` : ''}
-  <div class="panel"><h2>Ausfüll-Lesezeichen einrichten</h2>
-    <p>Das Lesezeichen trägt Name, Adresse und Mail auf der Gewinnspiel-Seite ein. Es schickt <b>nichts</b> ab. Captcha, Teilnahmebedingungen und Absenden machst du selbst.</p>
-    <a class="bm" href="${href}" id="bm" data-testid="bookmarklet">Ausfüllen</a>
+  ${s.profile_missing.length ? `<div class="panel alert"><h2>Your details are missing</h2><p>Add these in the add-on’s Configuration tab: <b>${s.profile_missing.join(', ')}</b>. Then restart the add-on.</p></div>` : ''}
+  <div class="panel"><h2>Set up the Fill in bookmark</h2>
+    <p>The bookmark types your name, address and email into the giveaway form. It <b>never</b> submits anything. You solve the captcha, accept the terms and submit yourself.</p>
+    <a class="bm" href="${href}" id="bm" data-testid="bookmarklet">Fill in</a>
     <ol class="steps">
-      <li><b>Am PC:</b> Den gelben Knopf in die Lesezeichenleiste ziehen.</li>
-      <li><b>Am Handy (Chrome):</b> Code kopieren, irgendeine Seite als Lesezeichen speichern, es in „Ausfüllen“ umbenennen und den Code als URL einfügen.</li>
-      <li>Auf der Gewinnspiel-Seite „Ausfüllen“ in die Adressleiste tippen und das Lesezeichen wählen.</li>
+      <li><b>On a computer:</b> drag the yellow button to your bookmarks bar.</li>
+      <li><b>On a phone (Chrome):</b> copy the code, bookmark any page, rename it to “Fill in” and paste the code as its URL.</li>
+      <li>On the giveaway page, type “Fill in” into the address bar and pick the bookmark.</li>
     </ol>
-    <div class="row"><button class="pb" id="cpy">Code kopieren</button></div>
-    <p>Wenn du deine Daten änderst: Add-on neu starten und das Lesezeichen neu anlegen.</p></div>
-  <div class="panel"><h2>Automatische Prüfungen</h2>
-    <p>Gewinnspiel-Suche (${plural(s.feeds,'Feed','Feeds')}), zuletzt: ${st('finder')}</p>
-    <p>Laufzeiten, zuletzt: ${st('recheck')}</p>
-    <p>Postfach (${s.imap ? 'eingerichtet' : '<span class="err">noch nicht eingerichtet</span>'}), zuletzt: ${st('mail')}</p>
-    <div class="row"><button class="pb" data-run="finder">Jetzt suchen</button><button class="pb" data-run="recheck">Laufzeiten prüfen</button><button class="pb" data-run="mail">Postfach prüfen</button></div></div>
-  <div class="panel"><h2>Damit nichts schiefgeht</h2>
-    <p>Nutze eine eigene Mailadresse nur für Gewinnspiele und trag den Spam-Ordner unter <code>imap_ordner</code> ein (GMX: <code>Spamverdacht</code>, Gmail: <code>[Gmail]/Spam</code>).</p>
-    <p>Echte Gewinne kosten nie Geld. Wer Gebühren, Versandkosten oder Bankdaten verlangt, betrügt.</p>
-    <p>Lass Häkchen für Werbung von Partnern weg, sonst wird deine Adresse weitergegeben. Die Telefonnummer nur angeben, wenn sie Pflicht ist.</p></div>`;
-  $('#bm').onclick = e => { e.preventDefault(); toast('Nicht antippen: Zieh den Knopf in die Lesezeichenleiste.'); };
-  $('#cpy').onclick = async () => { try { await navigator.clipboard.writeText(href); toast('Code kopiert'); } catch { prompt('Code kopieren:', href); } };
+    <div class="row"><button class="pb" id="cpy">Copy code</button></div>
+    <p>If you change your details: restart the add-on and create the bookmark again.</p></div>
+  <div class="panel"><h2>Automatic checks</h2>
+    <p>Giveaway search (${plural(s.feeds,'feed','feeds')}), last run: ${st('search')}</p>
+    <p>End dates, last run: ${st('recheck')}</p>
+    <p>Inbox (${s.imap ? 'set up' : '<span class="err">not set up yet</span>'}), last run: ${st('mail')}</p>
+    <div class="row"><button class="pb" data-run="search">Search now</button><button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div></div>
+  <div class="panel"><h2>Stay safe</h2>
+    <p>Use a separate email address just for giveaways, and add its spam folder under <code>imap_folders</code> (GMX: <code>Spamverdacht</code>, Gmail: <code>[Gmail]/Spam</code>).</p>
+    <p>Real prizes never cost money. Anyone asking for fees, shipping costs or bank details is running a scam.</p>
+    <p>Leave partner marketing boxes unticked, otherwise your address gets passed on. Only give your phone number when it’s required.</p></div>`;
+  $('#bm').onclick = e => { e.preventDefault(); toast('Don’t tap it here. Drag the button to your bookmarks bar.'); };
+  $('#cpy').onclick = async () => { try { await navigator.clipboard.writeText(href); toast('Code copied'); } catch { prompt('Copy the code:', href); } };
 }
 
-async function runNow(kind){
-  await api('run/' + kind, {method:'POST'});
-  toast({finder:'Suche läuft, das dauert ein paar Minuten', recheck:'Laufzeiten werden geprüft', mail:'Postfach wird geprüft'}[kind]);
-  setTimeout(() => { render(); stats(); }, kind === 'mail' ? 6000 : 15000);
+async function runNow(job){
+  await api('run/' + job, {method:'POST'});
+  toast({search:'Searching, this takes a few minutes', recheck:'Checking end dates', mail:'Checking your inbox'}[job]);
+  setTimeout(() => { render(); stats(); }, job === 'mail' ? 6000 : 15000);
 }
 
 function render(){
