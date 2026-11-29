@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `notify_service` must look like `notify.mobile_app_yourphone`; anything else is ignored with a log message.
+- The log line for an unreadable mail no longer contains your mail address.
+
 ## 1.6.3 – fourth review
 
 **Install the auto-fill script again from Setup.**

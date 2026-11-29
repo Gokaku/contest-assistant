@@ -44,6 +44,10 @@ def send(title, message, tag="contest"):
     if svc:
         if svc.startswith("notify."):
             svc = svc[len("notify."):]
+        if not re.fullmatch(r"[a-z0-9_]{1,100}", svc):
+            log.warning("notify_service should look like notify.mobile_app_yourphone – ignored")
+            svc = ""
+    if svc:
         # the phone app renders some HTML in notifications – keep strangers' text from using it
         def no_html(t):
             return str(t).replace("<", "‹").replace(">", "›")

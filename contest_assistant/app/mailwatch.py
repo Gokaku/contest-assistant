@@ -438,7 +438,7 @@ def run(cfg):
                         handle(key, email.message_from_bytes(raw), raw=raw)
                     except Exception:  # noqa: BLE001
                         # one broken mail must not stop every future inbox check
-                        log.exception("Couldn't read mail %s – skipped", key)
+                        log.exception("Couldn't read mail %s in %s – skipped", uid.decode(), folder)
                         store.x("INSERT OR IGNORE INTO mails(uid,sender,subject,kind,flags,seen_at) "
                                 "VALUES(?,?,?,?,?,?)", (key, "", "(unreadable mail)", "other", "[]", time.time()))
                     checked += 1
