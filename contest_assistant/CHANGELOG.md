@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.5
+
+- "Did you enter?", short messages and the data-deletion sheet now appear at the top. In Firefox the add-on's frame can be taller than the screen, which hid their buttons at the bottom.
+
 ## 1.6.4
 
 - `notify_service` must look like `notify.mobile_app_yourphone`; anything else is ignored with a log message.

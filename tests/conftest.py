@@ -1,3 +1,4 @@
+import flask  # noqa: F401  (imported once up front: a first import racing a test thread fails)
 import json
 import os
 import shutil
