@@ -1,6 +1,7 @@
 """Notifications and sensors via the Home Assistant API (through the Supervisor)."""
 import logging
 import os
+import re
 
 import requests
 
@@ -25,6 +26,13 @@ def _post(path, payload):
         log.warning("HA API %s failed: %s", path, e)
 
 
+def plain(text):
+    """Mail subjects and page titles come from strangers. Home Assistant renders notifications as Markdown,
+    so a subject like ![](https://tracker) would load a tracking image or show a fake link in your dashboard.
+    Escape everything that has a meaning in Markdown/HTML."""
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|<>~])", r"\\\1", str(text or ""))
+
+
 def send(title, message, tag="contest"):
     svc = (config.load().get("notify_service") or "").strip()
     if svc:
@@ -33,7 +41,7 @@ def send(title, message, tag="contest"):
         _post(f"/services/notify/{svc}", {"title": title, "message": message,
                                            "data": {"tag": f"contest_{tag}", "group": "contests"}})
     _post("/services/persistent_notification/create",
-          {"title": title, "message": message.replace("\n", "  \n")})
+          {"title": plain(title), "message": plain(message).replace("\n", "  \n")})
 
 
 def update_sensors():

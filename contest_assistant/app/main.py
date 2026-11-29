@@ -1,4 +1,6 @@
+import base64
 import collections
+import hashlib
 import hmac
 import logging
 import os
@@ -22,6 +24,7 @@ log = logging.getLogger("main")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 app = Flask(__name__, static_folder=None)
+app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
 
 # Only the HA ingress proxy may connect (your address data is in the bookmarklet).
 ALLOWED = {"172.30.32.2", "127.0.0.1"}
@@ -91,9 +94,34 @@ def scheduler():
 
 # --- pages and giveaways -----------------------------------------------------
 
+def sign(msg):
+    """Signature for the auto-fill marker. Only the add-on and your installed script know the key,
+    so a website can't create a marker that makes the script fill in your details."""
+    mac = hmac.new(store.report_token().encode(), msg.encode(), hashlib.sha256).digest()[:12]
+    return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+
+def with_open(rows):
+    """Adds the signed auto-fill marker to giveaways that passed the legit check and use HTTPS."""
+    min_score = int(config.options().get("min_score", 60))
+    for g in rows if isinstance(rows, list) else [rows]:
+        url = g.get("url_final") or g.get("url") or ""
+        if g.get("status") in ("new", "entered") and (g.get("score") or 0) >= min_score and url.startswith("https://"):
+            host = (urlparse(url).hostname or "").lower().rstrip(".")
+            host = host[4:] if host.startswith("www.") else host
+            if host:
+                g["open_host"], g["open_sig"] = host, sign(f"{g['id']}~{host}")
+    return rows
+
+
 @app.get("/")
 def index():
     return send_from_directory(os.path.join(HERE, "static"), "index.html")
+
+
+@app.get("/fonts/<path:name>")
+def fonts(name):
+    return send_from_directory(os.path.join(HERE, "static", "fonts"), name, max_age=31536000)
 
 
 @app.get("/api/giveaways")
@@ -104,18 +132,18 @@ def list_giveaways():
         "CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends ASC, score DESC"
     marks = ",".join("?" * len(statuses))
     rows = store.q(f"SELECT * FROM giveaways WHERE status IN ({marks}) ORDER BY {order} LIMIT 300", statuses)
-    return jsonify(rows)
+    return jsonify(with_open(rows))
 
 
 @app.get("/api/giveaways/<int:gid>")
 def get_giveaway(gid):
     g = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
-    return (jsonify(g), 200) if g else (jsonify({"error": "not found"}), 404)
+    return (jsonify(with_open(g)), 200) if g else (jsonify({"error": "not found"}), 404)
 
 
 @app.get("/api/daily")
 def list_daily():
-    return jsonify(store.daily_due())
+    return jsonify(with_open(store.daily_due()))
 
 
 @app.post("/api/giveaways")
@@ -181,11 +209,14 @@ def list_mails():
 
 REPORT_PORT = int(os.environ.get("REPORT_PORT", 8098))
 report_app = Flask("report", static_folder=None)
+report_app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
 _hits = collections.defaultdict(collections.deque)
 
 
 def _rate_limited(ip, limit=30, window=60):
     now = time.time()
+    if len(_hits) > 1000:
+        _hits.clear()
     dq = _hits[ip]
     while dq and dq[0] < now - window:
         dq.popleft()

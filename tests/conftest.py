@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+# the test sites run on 127.0.0.1, which the add-on blocks in real use (see net.py)
+os.environ["ALLOW_PRIVATE_FETCH"] = "1"
+
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "contest_assistant" / "app"
 SITES = Path(__file__).resolve().parent / "sites"
@@ -63,7 +66,7 @@ def site(workdir):
 @pytest.fixture(scope="session")
 def env(workdir):
     e = dict(os.environ, DB_PATH=str(workdir / "test.db"), OPTIONS_PATH=str(workdir / "options.json"),
-             ALLOW_ALL="1")
+             ALLOW_ALL="1", ALLOW_PRIVATE_FETCH="1")
     e.pop("SUPERVISOR_TOKEN", None)
     return e
 

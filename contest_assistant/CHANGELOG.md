@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1 – security review
+
+- The auto-fill marker is now signed with your secret key. Before, any website could link to itself with a made-up marker and get your details filled in. Install the script again from Setup after updating.
+- Giveaway pages and feeds can no longer make the add-on fetch addresses in your own network (router, Home Assistant, other devices); every redirect is checked too. Pages are capped at 3 MB.
+- Links that aren't http/https (javascript:, data:, file:) are dropped and never shown as clickable links.
+- The mail server's certificate is now verified, so nobody in between can pose as GMX/Gmail and read your password. Mails are read up to 2 MB.
+- Mail subjects and page titles in Home Assistant notifications are escaped, so they can't load tracking images or show fake links.
+- The Manrope font is bundled, so opening the page no longer contacts Google.
+- Request size limits on both ports.
+
 ## 1.3.0
 
 - Auto-fill script for Tampermonkey (Firefox on Android, any desktop browser): the form is filled as soon as you open a giveaway from the add-on, and the ticket is marked as entered when you submit. Daily giveaways are ticked off for the day.

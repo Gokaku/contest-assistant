@@ -14,6 +14,7 @@ import feedparser
 import requests
 from bs4 import BeautifulSoup
 
+import net
 import store
 
 log = logging.getLogger("finder")
@@ -130,7 +131,7 @@ def _cta_target(soup, page_url):
             continue
         href = urljoin(page_url, a["href"])
         dom = base_domain(urlparse(href).hostname)
-        if not href.startswith("http") or dom == here or dom in SOCIAL:
+        if not net.is_http(href) or dom == here or dom in SOCIAL:
             continue
         strong = not re.fullmatch(r"\s*(teilnehmen|mitmachen)\s*", txt, re.I)
         if strong:
@@ -143,12 +144,16 @@ def analyze(url, follow=True):
     res = {"score": 50, "flags": [], "good": [], "ends": None, "title": None, "active": "unknown", "daily": False,
            "domain": urlparse(url).hostname, "url_final": url, "via": None}
     try:
-        r = requests.get(url, headers=HEADERS, timeout=15)
+        r = net.get(url, headers=HEADERS, timeout=15)
         if r.status_code in (404, 410):
             res.update(active="ended", score=20)
             res["flags"].append("Page no longer exists")
             return res
         r.raise_for_status()
+    except net.BlockedURL as e:
+        res["flags"].append(f"Blocked: {e}")
+        res["score"] = 0
+        return res
     except Exception as e:  # noqa: BLE001
         res["flags"].append(f"Page unreachable ({type(e).__name__})")
         res["score"] = 20
@@ -210,7 +215,9 @@ def analyze(url, follow=True):
 
 def add(url, title=None, source="manual", cfg=None, manual=False):
     cfg = cfg or {}
-    url = unwrap(url.strip())
+    url = unwrap((url or "").strip())
+    if not net.is_http(url):
+        return None, False
     existing = store.q("SELECT id FROM giveaways WHERE url=? OR url_final=?", (url, url), one=True)
     if existing:
         return existing["id"], False
@@ -266,8 +273,10 @@ def recheck(limit=40, max_age_h=20):
 def check_feed(url):
     """Validates a feed before it's saved. Returns (ok, message)."""
     try:
-        r = requests.get(url, headers=HEADERS, timeout=20)
+        r = net.get(url, headers=HEADERS, timeout=20)
         r.raise_for_status()
+    except net.BlockedURL as e:
+        return False, str(e)
     except Exception as e:  # noqa: BLE001
         return False, f"Couldn't load the feed ({type(e).__name__})"
     parsed = feedparser.parse(r.content)
@@ -284,7 +293,7 @@ def run(cfg):
     found = new = 0
     for feed in feeds:
         try:
-            resp = requests.get(feed, headers=HEADERS, timeout=20)
+            resp = net.get(feed, headers=HEADERS, timeout=20)
             resp.raise_for_status()
             parsed = feedparser.parse(resp.content)
         except Exception as e:  # noqa: BLE001

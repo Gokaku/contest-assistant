@@ -48,6 +48,10 @@ Daily giveaways (and Advent calendars) show up under **Enter again today** each 
 
 ## Privacy and safety
 
+- The add-on never fetches addresses in your home network, and only follows http/https links.
+- The mail server's certificate is checked before your password is sent.
+- The page loads nothing from other servers (the font is bundled).
+
 - The page is only reachable through Home Assistant.
 - Your inbox is read-only: nothing is marked as read, moved or deleted.
 - Real prizes never cost money. Never pay fees or share bank details.

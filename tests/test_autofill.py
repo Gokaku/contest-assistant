@@ -37,6 +37,18 @@ def script(phone=""):
     return userscript.build(cfg, "http://127.0.0.1:1/report", "TESTTOKEN", "127.0.0.1", https_only=False)
 
 
+def sig(gid, host, token="TESTTOKEN"):
+    import base64
+    import hashlib
+    import hmac
+    mac = hmac.new(token.encode(), f"{gid}~{host}".encode(), hashlib.sha256).digest()[:12]
+    return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+
+def mark(gid, host="127.0.0.1"):
+    return f"#ca={gid}~{host}~{sig(gid, host)}"
+
+
 def db(env):
     return sqlite3.connect(env["DB_PATH"])
 
@@ -57,7 +69,7 @@ def tm_page(browser):
 
 def test_fills_only_visible_fields_and_reports_on_submit(tm_page, app_url, site, env, report_port):
     gid = add(app_url, site, "form.html")
-    tm_page.goto(f"{site}/form.html#ca={gid}~127.0.0.1")
+    tm_page.goto(f"{site}/form.html{mark(gid)}")
     expect(tm_page.locator("#contest-assistant-bar")).to_contain_text("fields filled")
     assert "#ca=" not in tm_page.url                                     # marker removed right away
     v = tm_page.input_value
@@ -98,7 +110,7 @@ def test_nothing_filled_without_marker(tm_page, site):
 
 
 def test_nothing_filled_on_sibling_host(tm_page, site):
-    tm_page.goto(f"{site}/form.html#ca=1~other.0.0.1")   # same "base", different host
+    tm_page.goto(f"{site}/form.html{mark(1, 'other.0.0.1')}")   # signed for another host
     tm_page.wait_for_timeout(1500)
     assert tm_page.input_value("#fn") == ""
 
@@ -107,7 +119,7 @@ def test_opening_button_is_not_a_submit(tm_page, app_url, site, workdir):
     (workdir / "sites" / "steps.html").write_text(
         '<html><head><meta charset="utf-8"></head><body><button id="open">Jetzt teilnehmen</button>'
         '<form onsubmit="event.preventDefault()"><input name="vorname" placeholder="Vorname"></form></body></html>')
-    tm_page.goto(f"{site}/steps.html#ca=999~127.0.0.1")
+    tm_page.goto(f"{site}/steps.html{mark(999)}")
     expect(tm_page.locator("#contest-assistant-bar")).to_contain_text("fields filled")
     tm_page.click("#open")                       # outside the filled form: just opens a step
     tm_page.wait_for_timeout(800)
@@ -115,7 +127,7 @@ def test_opening_button_is_not_a_submit(tm_page, app_url, site, workdir):
 
 
 def test_nothing_filled_on_other_domain(tm_page, site):
-    tm_page.goto(f"{site}/form.html#ca=1~evil-giveaways.biz")   # marker for another site, e.g. after a redirect
+    tm_page.goto(f"{site}/form.html{mark(1, 'evil-giveaways.biz')}")   # marker for another site, e.g. after a redirect
     tm_page.wait_for_timeout(1500)
     assert tm_page.input_value("#fn") == ""
 
@@ -124,7 +136,7 @@ def test_wrong_key_clears_queue(browser, site):
     ctx = browser.new_context()
     ctx.add_init_script(GM_STUBS.replace("o.onload({status:200", "o.onload({status:403") + script())
     pg = ctx.new_page()
-    pg.goto(f"{site}/form.html#ca=5~127.0.0.1")
+    pg.goto(f"{site}/form.html{mark(5)}")
     expect(pg.locator("#contest-assistant-bar")).to_contain_text("fields filled")
     pg.get_by_role("button", name="Jetzt teilnehmen").click()
     expect(pg.locator("#contest-assistant-bar")).to_contain_text("new key")
@@ -217,7 +229,8 @@ def test_open_link_marker_only_for_legit(page, app_url, site, env):
     con.commit()
     page.goto(app_url)
     link = page.get_by_test_id("ticket").filter(has_text="Legit Laptop").get_by_test_id("open")
-    assert "#ca=" in link.get_attribute("href") and link.get_attribute("href").endswith("~legit.de")
+    href = link.get_attribute("href")
+    assert "#ca=" in href and "~legit.de~" in href
     page.get_by_role("tab", name="Filtered out").click()
     link2 = page.get_by_test_id("ticket").filter(has_text="Dodgy Phone").get_by_test_id("open")
     assert "#ca=" not in link2.get_attribute("href")

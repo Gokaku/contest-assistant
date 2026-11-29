@@ -7,6 +7,7 @@ import imaplib
 import json
 import logging
 import re
+import ssl
 import time
 from datetime import datetime, timedelta
 from email.header import decode_header, make_header
@@ -230,7 +231,10 @@ def folders_to_check(M, cfg):
 
 def _login(cfg):
     host, user, pw = cfg.get("imap_server"), cfg.get("imap_user"), cfg.get("imap_password")
-    M = imaplib.IMAP4_SSL(host, int(cfg.get("imap_port") or 993), timeout=30)
+    # verify the server certificate – imaplib's default does not, which would let anyone in between
+    # pretend to be GMX/Gmail and read your password
+    ctx = ssl.create_default_context()
+    M = imaplib.IMAP4_SSL(host, int(cfg.get("imap_port") or 993), ssl_context=ctx, timeout=30)
     M.login(user, pw)
     return M
 
@@ -240,6 +244,8 @@ def friendly_error(e):
     if isinstance(e, imaplib.IMAP4.error) and re.search(r"auth|credential|login|password", msg, re.I):
         return ("Login failed. Check user and password. Gmail needs an app password "
                 "(myaccount.google.com/apppasswords), GMX and web.de need IMAP turned on in their settings.")
+    if isinstance(e, ssl.SSLError):
+        return "The mail server's certificate couldn't be verified. Check imap_server (e.g. imap.gmx.net)."
     if isinstance(e, (OSError, TimeoutError)):
         return f"Can't reach the mail server ({type(e).__name__}). Check imap_server and imap_port."
     return f"{type(e).__name__}: {msg}"
@@ -286,7 +292,8 @@ def run(cfg):
                 key = f"{user}:{folder}:{uid.decode()}"
                 if store.q("SELECT 1 AS x FROM mails WHERE uid=?", (key,), one=True):
                     continue
-                typ, md = M.uid("fetch", uid, "(BODY.PEEK[])")
+                # at most the first 2 MB – enough for any text, keeps huge attachments out of memory
+                typ, md = M.uid("fetch", uid, "(BODY.PEEK[]<0.2000000>)")
                 raw = next((p[1] for p in md or [] if isinstance(p, tuple)), None)
                 if raw:
                     handle(key, email.message_from_bytes(raw))
