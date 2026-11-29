@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.3 – fourth review
+
+**Install the auto-fill script again from Setup.**
+
+- In page mode the script no longer touches its keys at all (no marker check, no reports). A page can replace browser functions there, so it could otherwise have read the report key. The "Fill in this form" menu still works there; tap "Entered" in the add-on afterwards.
+- A report without a page address is ignored.
+- At most 100 feeds, blocked words up to 100 characters.
+
 ## 1.6.2 – third review
 
 No need to reinstall the script this time.

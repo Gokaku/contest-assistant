@@ -489,7 +489,7 @@ def apply_report(r):
     if isinstance(gid, int) and not isinstance(gid, bool) and gid > 0:
         g = store.q("SELECT id, domain FROM giveaways WHERE id=?", (gid,), one=True)
         # the page must belong to that giveaway – a stale or wrong id never marks something else
-        if g and (not dom or _base(g["domain"]) == dom):
+        if g and dom and _base(g["domain"]) == dom:
             store.mark_entered(g["id"], at)
             return g["id"]
     if dom:
@@ -612,6 +612,8 @@ def add_feed():
     if not url.startswith(("http://", "https://")):
         return jsonify({"ok": False, "message": "Enter a full feed link starting with https://"}), 400
     feeds = store.get_setting("feeds", [])
+    if len(feeds) >= 100:
+        return jsonify({"ok": False, "message": "That's 100 feeds already – remove one first"}), 400
     if url in feeds or url in (config.options().get("feeds") or []):
         return jsonify({"ok": False, "message": "This feed is already on your list"}), 400
     ok, msg = finder.check_feed(url)
@@ -656,7 +658,7 @@ def get_blocked():
 
 @app.post("/api/blocked-words")
 def set_blocked():
-    words = [w.strip() for w in body().get("words", []) if w and w.strip()]
+    words = [str(w).strip()[:100] for w in body().get("words", []) if isinstance(w, str) and w.strip()]
     store.set_setting("blocked_words", words[:200])
     return jsonify({"ok": True})
 

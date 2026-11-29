@@ -183,12 +183,24 @@ def test_saying_no_in_the_browser_dialog_fills_nothing(browser, site):
 
 
 def test_no_auto_fill_in_page_mode(browser, site):
+    """In page mode the page could hook browser functions – so the script never touches its keys there."""
     ctx = browser.new_context()
-    ctx.add_init_script(GM_STUBS.replace("sandboxMode:'js', injectInto:'content'", "sandboxMode:'raw'") + script())
+    spy = ("window.__used = [];"
+           "const _enc = TextEncoder.prototype.encode;"
+           "TextEncoder.prototype.encode = function(t){ __used.push('encode:' + t); return _enc.call(this, t); };"
+           "const _imp = crypto.subtle.importKey.bind(crypto.subtle);"
+           "crypto.subtle.importKey = (...a) => { __used.push('importKey'); return _imp(...a); }; 0")
+    stubs = GM_STUBS.replace("sandboxMode:'js', injectInto:'content'", "sandboxMode:'raw'")
+    stubs += "__gm.store.queue = [{id: 1, url: 'https://x.de/a', at: 1}];"          # a report is waiting
+    ctx.add_init_script(stubs + script())
     pg = ctx.new_page()
     pg.goto(f"{site}/form.html{mark(3)}")
+    pg.evaluate(spy)                                       # the page's own code, after the script started
     expect(bar(pg)).to_contain_text("page mode")
+    pg.wait_for_timeout(1500)
     assert pg.input_value("#fn") == ""
+    assert pg.evaluate("window.__gm.reqs.length") == 0                               # nothing sent
+    assert not any("TESTTOKEN" in u or "TESTSIGN" in u or u == "importKey" for u in pg.evaluate("__used"))
     ctx.close()
 
 
@@ -312,6 +324,7 @@ def test_report_rules(app_url, site, env, report_port):
     # an id whose domain doesn't match the page is ignored
     assert post([{"id": gid, "url": "https://other.example/x"}]).json()["marked"] == 0
     assert post([{"id": True, "url": ""}]).json()["marked"] == 0
+    assert post([{"id": gid}]).json()["marked"] == 0                                   # no page address
     day1 = time.time() * 1000 - 86400 * 1000
     post([{"id": gid, "url": f"{site}/advent.html", "at": day1}])
     post([{"id": gid, "url": f"{site}/advent.html"}])

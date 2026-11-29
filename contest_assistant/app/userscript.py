@@ -23,7 +23,7 @@ import re
 
 from fill_js import BAR_FN, FILL_FN, profile_json
 
-VERSION = "1.6.1"
+VERSION = "1.6.2"
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$|^\[[0-9A-Fa-f:]+\]$")
 
 TEMPLATE = r"""// ==UserScript==
@@ -186,22 +186,31 @@ function autoFill(){
 
 // --- start ----------------------------------------------------------------------------
 var marker=readMarker();
+// Page mode: the page can replace browser functions the script uses later (encoding, crypto, network).
+// So the script never touches its keys there – no marker check, no reports. Only the menu fill, on request.
+if(!isolated()){
+  if(marker)onReady(function(){caBar('Contest Assistant: auto-fill is off because the script runs in page mode. Use Firefox with Tampermonkey, or the bookmark.');});
+  GM_registerMenuCommand('Fill in this form',function(){
+    if(!sure('name, email and address'))return;
+    var n=caFill(P,{core:1,address:1});
+    caBar(n?('✓ Filled: '+caFill.kinds.join(', ')+'. Tap "Entered" in Contest Assistant after you submit.'):'No matching empty fields found.');
+  });
+  return;
+}
 function start(fresh){tabGet(function(tab){
   if(fresh){tab.ca={id:fresh.id,dom:fresh.dom,exp:fresh.exp};tabSave(tab);}
   var ca=own(tab,'ca');
   var ok=!!ca&&typeof own(ca,'id')==='number'&&typeof own(ca,'dom')==='string'&&typeof own(ca,'exp')==='number'
     &&own(ca,'exp')*1000>Date.now()&&host(location.hostname)===own(ca,'dom')&&(!HTTPS_ONLY||location.protocol==='https:');
-  var iso=isolated();
   onReady(function(){
     flush(false);
-    if(ok&&iso){watchSubmit(own(ca,'id'));autoFill();}
-    else if(ok)caBar('Contest Assistant: auto-fill is off because the script runs in page mode. Use Firefox with Tampermonkey, or the bookmark.');
+    if(ok){watchSubmit(own(ca,'id'));autoFill();}
   });
   GM_registerMenuCommand('Fill in this form',function(){
     if(!sure('name, email and address'))return;
     var n=fillStep({core:1,address:1});
     caBar(n?('✓ Filled: '+caFill.kinds.join(', ')+'. Tick the boxes yourself, solve the captcha, then submit.'):'No matching empty fields found.');
-    if(n)watchSubmit(ok?own(ca,'id'):null);
+    if(n&&!ok)watchSubmit(null);
   });
 });}
 if(marker)verify(marker,function(v){start(v?marker:null);});
