@@ -166,6 +166,31 @@
   .field label{font-size:13px;color:var(--mut);width:100%}
   .field input{flex:1 1 180px;min-height:44px;background:var(--card-2);border:0;color:var(--text);border-radius:999px;padding:10px 16px;font:15px var(--font)}
   .field input.port{flex:0 0 96px}
+  #sheetwrap{position:fixed;inset:0;background:rgb(0 0 0 / 60%);display:none;align-items:flex-end;justify-content:center;z-index:20}
+  #sheet{background:var(--card);border-radius:18px 18px 0 0;width:100%;max-width:640px;max-height:88vh;overflow:auto;padding:20px 18px 28px}
+  #sheet h2{font:700 18px var(--font);margin:0 0 8px}
+  #sheet p{color:var(--mut);margin:6px 0}
+  #sheet .fine{font-size:12px;color:var(--dim)}
+  .lbl{display:block;font-size:12px;color:var(--dim);margin:12px 0 4px}
+  .mailbox{background:var(--card-2);border-radius:12px;padding:10px 12px;font-size:14px;overflow-wrap:anywhere}
+  .mailbox.pre{white-space:pre-wrap;max-height:34vh;overflow:auto}
+  .summary.small{margin:0 0 14px}
+  .summary.small{grid-template-columns:repeat(3,1fr)}
+  form.prize{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%}
+  form.prize input:not([type=checkbox]){flex:1 1 120px;min-height:40px;background:var(--card-2);border:0;color:var(--text);border-radius:999px;padding:8px 14px;font:14px var(--font)}
+  form.prize input[name=value]{flex:0 1 110px}
+  .tick{display:inline-flex;align-items:center;gap:6px;color:var(--mut);font-size:14px}
+  .cats{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .cat{border:1.5px solid var(--line);background:transparent;color:var(--mut);border-radius:999px;padding:7px 14px;font:600 14px var(--font);cursor:pointer;min-height:38px}
+  .cat.like{border-color:var(--blue);color:var(--text)}
+  .cat.dislike{border-color:var(--line);color:var(--dim);text-decoration:line-through}
+  .bars{display:flex;align-items:flex-end;gap:10px;height:160px;margin-top:14px}
+  .bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:6px}
+  .bf{width:100%;max-width:44px;background:var(--cyan);border-radius:8px 8px 4px 4px;min-height:3px}
+  .bn{font:700 13px var(--font)}
+  .bl{font-size:12px;color:var(--dim)}
+  .mail.sender.unsubscribed{opacity:.6}
+  .mail.sender.still_sending .m-meta{color:var(--yellow)}
   #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--card-2);color:var(--text);
     font-weight:600;padding:12px 18px;border-radius:999px;max-width:calc(100% - 32px);display:none;z-index:9}
 
@@ -197,11 +222,13 @@
     <button role="tab" data-t="mails" aria-selected="false">Inbox</button>
     <button role="tab" data-t="expired" aria-selected="false">Expired</button>
     <button role="tab" data-t="filtered" aria-selected="false">Filtered out</button>
+    <button role="tab" data-t="stats" aria-selected="false">Stats</button>
     <button role="tab" data-t="setup" aria-selected="false">Setup</button>
   </nav>
   <main id="main"></main>
 </div>
 <div id="toast" role="status"></div>
+<div id="sheetwrap" role="dialog" aria-modal="true" aria-label="Request data deletion"><div id="sheet"></div></div>
 <div id="ask" role="dialog" aria-live="polite"><p id="askq"></p>
   <div class="row"><button class="pb main" id="askyes">Yes, entered</button><button class="pb" id="askno">Not yet</button></div></div>
 

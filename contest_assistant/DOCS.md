@@ -42,6 +42,12 @@ Daily giveaways (and Advent calendars) show up under **Enter again today** each 
 - Your inbox is checked for wins, rejections, confirmation mails and fake win mails. Results show up on the ticket.
 - Push notifications (set `notify_service`): new giveaways, giveaways ending tomorrow you haven't entered, daily giveaways to enter, wins, scam warnings and confirmation mails.
 
+## After a giveaway
+
+- **Newsletters** (Inbox): unsubscribe from senders once a giveaway is over. Verified senders: one tap. Others: you decide, or mark them as spam.
+- **Data deletion**: on ended giveaways, "Request data deletion" prepares a GDPR request to the organizer. Send it from your contest address and tap "Mark as requested".
+- **Wins**: add the prize, its value and tick "Received" when it arrives.
+
 ## Sensors
 
 `sensor.contest_assistant_new`, `_entered`, `_won`, `_win_mails`, `_daily_due` and `_ending_soon`.

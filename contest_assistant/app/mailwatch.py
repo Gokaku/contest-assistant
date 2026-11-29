@@ -180,12 +180,52 @@ def sender_verified(msg, addr):
     return any(base_domain(d) == dom for _, d in AUTH_PASS.findall(str(headers[0])))
 
 
+def unsubscribe_info(msg):
+    """(https link, mailto link, one-click?) from the List-Unsubscribe headers (RFC 2369 / RFC 8058)."""
+    raw = _dh(msg.get("List-Unsubscribe") or "")
+    urls = [u.strip() for u in re.findall(r"<([^<>\s]{1,2000})>", raw)]
+    http = next((u for u in urls if u.lower().startswith("https://")), None)
+    mailto = next((u for u in urls if u.lower().startswith("mailto:")), None)
+    one_click = "list-unsubscribe=one-click" in (msg.get("List-Unsubscribe-Post") or "").lower().replace(" ", "")
+    return http, mailto, one_click
+
+
+def record_sender(name, addr, msg, verified):
+    """Remembers newsletter senders so you can unsubscribe once a giveaway is over."""
+    http, mailto, one_click = unsubscribe_info(msg)
+    if not (http or mailto) or "@" not in (addr or ""):
+        return
+    dom = base_domain(addr.rsplit("@", 1)[1])
+    gid = None
+    for g in store.q("SELECT id, domain FROM giveaways WHERE status IN ('entered','won','expired','new','ignored','filtered') "
+                     "ORDER BY CASE status WHEN 'entered' THEN 0 WHEN 'won' THEN 1 ELSE 2 END"):
+        if base_domain(g["domain"]) == dom:
+            gid = g["id"]
+            break
+    now = time.time()
+    store.x(
+        "INSERT INTO senders(domain,name,mails,last_at,unsub_url,unsub_mailto,one_click,verified,giveaway_id) "
+        "VALUES(?,?,1,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET mails=mails+1, last_at=excluded.last_at, "
+        # once a sender is verified, only verified mails may change its unsubscribe links – otherwise a
+        # spoofed mail could swap in a tracking link that the add-on would then call for you
+        "name=CASE WHEN excluded.verified=1 OR verified=0 THEN COALESCE(excluded.name, name) ELSE name END, "
+        "unsub_url=CASE WHEN excluded.verified=1 OR verified=0 THEN COALESCE(excluded.unsub_url, unsub_url) ELSE unsub_url END, "
+        "unsub_mailto=CASE WHEN excluded.verified=1 OR verified=0 THEN COALESCE(excluded.unsub_mailto, unsub_mailto) "
+        "ELSE unsub_mailto END, "
+        "one_click=CASE WHEN excluded.verified=1 OR verified=0 THEN excluded.one_click ELSE one_click END, "
+        "verified=MAX(verified, excluded.verified), giveaway_id=COALESCE(excluded.giveaway_id, giveaway_id), "
+        # still mailing 3 days after you unsubscribed? show that
+        "status=CASE WHEN status='unsubscribed' AND ? - unsubscribed_at > 259200 THEN 'still_sending' ELSE status END",
+        (dom, (name or "")[:100] or None, now, http, mailto, int(one_click), int(verified), gid, now))
+
+
 def handle(key, msg):
     name, addr = parseaddr(_dh(msg.get("From")))
     subject = _dh(msg.get("Subject"))
     text, links = body_text(msg)
     kind, flags, gw = classify(addr or "", subject, text, links)
     verified = sender_verified(msg, addr)
+    record_sender(name, addr, msg, verified)
     if kind == "win" and not verified:
         flags.append("Sender not verified by your mail provider")
     snippet = re.sub(r"\s+", " ", text)[:300] if kind != "other" else ""

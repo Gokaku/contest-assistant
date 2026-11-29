@@ -48,6 +48,20 @@ CREATE TABLE IF NOT EXISTS settings(
   key TEXT PRIMARY KEY,
   value TEXT
 );
+-- newsletters: one row per sender domain that sends mails with an unsubscribe header
+CREATE TABLE IF NOT EXISTS senders(
+  domain TEXT PRIMARY KEY,
+  name TEXT,
+  mails INTEGER DEFAULT 0,
+  last_at REAL,
+  unsub_url TEXT,
+  unsub_mailto TEXT,
+  one_click INTEGER DEFAULT 0,
+  verified INTEGER DEFAULT 0,
+  giveaway_id INTEGER,
+  status TEXT DEFAULT 'active',
+  unsubscribed_at REAL
+);
 """
 
 # columns added after 1.0.0 – added to existing databases on start
@@ -56,6 +70,13 @@ MIGRATIONS = [
     ("last_entry_at", "REAL"),             # last time you entered (daily giveaways)
     ("entries", "INTEGER DEFAULT 0"),      # how often you entered
     ("reminded", "INTEGER DEFAULT 0"),     # "ends tomorrow" reminder sent
+    ("category", "TEXT"),                  # tech, travel, vouchers … (finder.CATEGORIES)
+    ("prizes", "INTEGER"),                 # number of winners, if the page says so
+    ("privacy_email", "TEXT"),             # organizer's contact for data deletion
+    ("deletion_requested_at", "REAL"),
+    ("prize", "TEXT"),                     # what you won
+    ("prize_value", "REAL"),               # in €
+    ("received_at", "REAL"),               # prize arrived
 ]
 
 _lock = threading.RLock()
@@ -201,3 +222,33 @@ def report_token(reset=False):
 def sign_key(reset=False):
     """Key that signs auto-fill markers. Never sent over the network by the script."""
     return _secret("sign_key", reset)
+
+
+def stats(months=6):
+    """Entries per month, wins, win rate, prize value – for the Stats tab."""
+    rows = q("SELECT strftime('%Y-%m', entered_at, 'unixepoch', 'localtime') AS m, COUNT(*) AS n FROM giveaways "
+             "WHERE entered_at IS NOT NULL AND entered_at >= strftime('%s', date('now','localtime','start of month',?)) "
+             "GROUP BY m ORDER BY m", (f"-{months - 1} months",))
+    by_month = {r["m"]: r["n"] for r in rows}
+    out_months = []
+    y, mo = map(int, time.strftime("%Y %m").split())
+    for i in range(months - 1, -1, -1):
+        yy, mm = y, mo - i
+        while mm <= 0:
+            mm += 12
+            yy -= 1
+        key = f"{yy:04d}-{mm:02d}"
+        out_months.append({"month": key, "entries": by_month.get(key, 0)})
+    entered = q("SELECT COUNT(*) AS n FROM giveaways WHERE entered_at IS NOT NULL", one=True)["n"]
+    won = q("SELECT COUNT(*) AS n, COALESCE(SUM(prize_value),0) AS v, "
+            "SUM(CASE WHEN received_at IS NOT NULL THEN 1 ELSE 0 END) AS r FROM giveaways WHERE status='won'", one=True)
+    return {
+        "months": out_months,
+        "entered": entered,
+        "won": won["n"],
+        "received": won["r"] or 0,
+        "value": round(won["v"] or 0, 2),
+        "win_rate": round(won["n"] / entered * 100, 1) if entered else 0,
+        "deletions": q("SELECT COUNT(*) AS n FROM giveaways WHERE deletion_requested_at IS NOT NULL", one=True)["n"],
+        "unsubscribed": q("SELECT COUNT(*) AS n FROM senders WHERE status='unsubscribed'", one=True)["n"],
+    }

@@ -21,6 +21,7 @@ const fmtDay = ts => DF.format(new Date(ts*1000));
 const fmtTs = ts => ts ? new Date(ts*1000).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}) : 'never';
 const daysLeft = iso => { const d = Math.ceil((new Date(iso) - new Date(today()))/864e5); return d<=0 ? 'Ends today' : d===1 ? 'Ends tomorrow' : `Ends in ${d} days`; };
 const plural = (n, one, many) => `${n} ${n===1 ? one : many}`;
+const fmtEuro = v => new Intl.NumberFormat('de-DE', {style:'currency', currency:'EUR', maximumFractionDigits: v % 1 ? 2 : 0}).format(v || 0);
 
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast.h); toast.h=setTimeout(()=>t.style.display='none',4500); }
 
@@ -44,7 +45,8 @@ function chips(g){
   // Onyx: only one coloured value per card – a due daily entry wins over the end date
   const dueToday = g.daily && g.status === 'entered' && !isEnded(g) &&
     !(g.last_entry_at && new Date(g.last_entry_at*1000).toDateString() === new Date().toDateString());
-  if(isEnded(g)) out.push('<li class="chip">Ended</li>');
+  if(g.status === 'won') {}                                   // the stamp says it all
+  else if(isEnded(g)) out.push('<li class="chip">Ended</li>');
   else if(g.active === 'running') out.push(`<li class="chip ${dueToday || g.status === 'won' ? '' : 'go'}" ${g.ends ? `title="Ends ${fmtDate(g.ends)}"` : ''}>${g.ends ? daysLeft(g.ends) + ', ' + fmtDate(g.ends) : 'Running'}</li>`);
   else out.push('<li class="chip">End date unknown</li>');
 
@@ -58,6 +60,9 @@ function chips(g){
       : '<li class="chip">Daily giveaway</li>');
   }
   if(g.status === 'ignored') out.push('<li class="chip">You ignored this</li>');
+  if(g.category && CATS[g.category]) out.push(`<li class="chip">${esc(CATS[g.category])}${g.interest ? ', your interest' : ''}</li>`);
+  if(g.prizes > 1) out.push(`<li class="chip">${g.prizes} winners</li>`);
+  if(g.deletion_requested_at) out.push(`<li class="chip">Data deletion requested ${fmtDay(g.deletion_requested_at)}</li>`);
 
   if(g.entered_at || g.status === 'won'){
     const res = {
@@ -88,8 +93,10 @@ function ticket(g, compact=false){
           <button class="b" data-act="won" data-id="${g.id}">Won</button>
           <button class="b" data-act="lost" data-id="${g.id}">Not won</button>
           <button class="b quiet" data-act="unenter" data-id="${g.id}">Not entered after all</button>
-          <button class="b quiet" data-act="${g.daily ? 'notdaily' : 'daily'}" data-id="${g.id}">${g.daily ? 'Not a daily giveaway' : 'Mark as daily'}</button>`,
-    won: `<button class="b quiet" data-act="unwon" data-id="${g.id}">Not won after all</button>`,
+          <button class="b quiet" data-act="${g.daily ? 'notdaily' : 'daily'}" data-id="${g.id}">${g.daily ? 'Not a daily giveaway' : 'Mark as daily'}</button>
+          ${isEnded(g) && !g.deletion_requested_at ? `<button class="b quiet" data-act="delete" data-id="${g.id}">Request data deletion</button>` : ''}`,
+    won: `${prizeForm(g)}${g.received_at && !g.deletion_requested_at ? `<button class="b" data-act="delete" data-id="${g.id}">Request data deletion</button>` : ''}
+          <button class="b quiet" data-act="unwon" data-id="${g.id}">Not won after all</button>`,
     filtered: `${open}<button class="b" data-act="restore" data-id="${g.id}">Show anyway</button>`,
     ignored: `${open}<button class="b" data-act="restore" data-id="${g.id}">Show again</button>`,
     expired: ''
@@ -112,6 +119,37 @@ function ticket(g, compact=false){
   </article>`;
 }
 
+let CATS = {};
+async function loadCats(){ if(Object.keys(CATS).length) return; const r = await api('interests'); r.categories.forEach(c => CATS[c.key] = c.label); }
+
+function prizeForm(g){
+  return `<form class="prize" data-prize="${g.id}">
+    <input name="prize" aria-label="Prize" placeholder="What did you win?" value="${esc(g.prize || '')}">
+    <input name="value" aria-label="Value in euro" inputmode="decimal" placeholder="Value €" value="${g.prize_value != null ? esc(String(g.prize_value).replace('.', ',')) : ''}">
+    <label class="tick"><input type="checkbox" name="received" ${g.received_at ? 'checked' : ''}> Received</label>
+    <button class="b" type="submit">Save</button></form>`;
+}
+
+async function openDeletion(id){
+  const g = await api('giveaways/' + id);
+  const d = await api(`giveaways/${id}/privacy`);
+  const mail = d.to ? `mailto:${encodeURIComponent(d.to)}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body)}` : '';
+  $('#sheet').innerHTML = `<h2>Request data deletion</h2>
+    <p>${d.to ? `Found on their website: <b>${esc(d.to)}</b>. Send this from your contest address, then tap “Mark as requested”.`
+      : `No email address found on their website. Copy the text and send it through their contact form or imprint address.`}</p>
+    <label class="lbl">Subject</label><div class="mailbox">${esc(d.subject)}</div>
+    <label class="lbl">Text</label><div class="mailbox pre">${esc(d.body)}</div>
+    <div class="row">${d.to ? `<a class="pb main" href="${esc(mail)}" id="delmail">Open in mail app</a>` : `<a class="pb main" href="${esc(safeUrl(g.url_final || g.url))}" target="_blank" rel="noopener noreferrer">Open their website</a>`}
+      <button class="pb" id="delcopy">Copy text</button></div>
+    <div class="row"><button class="pb" id="deldone">Mark as requested</button><button class="b quiet" id="delclose">Close</button></div>
+    <p class="fine">A template, not legal advice. Organizers usually have one month to reply.</p>`;
+  $('#sheetwrap').style.display = 'flex';
+  $('#delcopy').onclick = async () => { try { await navigator.clipboard.writeText(`${d.subject}\n\n${d.body}`); toast('Text copied'); } catch { toast('Copy failed'); } };
+  $('#deldone').onclick = async () => { await api(`giveaways/${id}/deletion-requested`, {method:'POST', body:JSON.stringify({done:true})}); closeSheet(); toast('Marked as requested'); render(); };
+  $('#delclose').onclick = closeSheet;
+}
+function closeSheet(){ $('#sheetwrap').style.display = 'none'; $('#sheet').innerHTML = ''; }
+
 const EMPTY = {
   new:['No new tickets right now','Add giveaway feeds under Setup, or paste a link above.'],
   ignored:['',''],
@@ -130,6 +168,7 @@ async function detailsPanel(){
 }
 
 async function showGiveaways(status){
+  await loadCats();
   const [rows, daily, details] = await Promise.all([
     api('giveaways?status=' + status),
     status === 'new' ? api('daily') : Promise.resolve([]),
@@ -143,6 +182,12 @@ async function showGiveaways(status){
       <form class="row" id="addform"><input type="url" id="addurl" required placeholder="https://… giveaway page" aria-label="Giveaway link">
       <button class="pb main" type="submit">Check</button></form>
       <p>How it works: open a giveaway. With the auto-fill script (see Setup) the form is already filled and the entry is recorded when you submit. You solve the captcha and tick the boxes yourself.</p></div>`;
+  if(status === 'won' && rows.length){
+    const st = await api('stats');
+    top = `<div class="summary small"><div class="stat"><span class="v win">${st.won}</span><span class="l">Won</span></div>
+      <div class="stat"><span class="v">${st.received}</span><span class="l">Received</span></div>
+      <div class="stat"><span class="v">${fmtEuro(st.value)}</span><span class="l">Total value</span></div></div>`;
+  }
   if(status === 'entered') top = `<div class="row top">
       <button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div>`;
   const [h, p] = EMPTY[status];
@@ -162,6 +207,7 @@ async function addUrl(e){
 
 async function act(btn){
   const id = btn.dataset.id, a = btn.dataset.act, card = $('#g'+id);
+  if(a === 'delete') return openDeletion(id);
   if(a === 'today'){
     await api(`giveaways/${id}/entered-today`, {method:'POST'});
     toast('Done for today'); render(); return stats();
@@ -202,6 +248,18 @@ async function showMails(){
       ${m.kind==='suspicious' ? '<div class="m-warn">Don’t pay anything and don’t share bank details. Real prizes never cost money.</div>' : ''}
       <div class="m-snip">${esc(m.snippet)}</div></article>`).join('')
     : '<div class="empty"><strong>No contest mails</strong>Wins, confirmations and rejections show up here automatically.</div>');
+  const senders = await api('senders');
+  if(!senders.length) return;
+  const stateTxt = s => s.status === 'unsubscribed' ? `Unsubscribed ${fmtDay(s.unsubscribed_at)}`
+    : s.status === 'still_sending' ? 'Still sending after you unsubscribed – mark as spam in GMX' : `${plural(s.mails,'mail','mails')}`;
+  $('#main').insertAdjacentHTML('beforeend', `<h2 class="section-h" id="newsletters">Newsletters</h2>
+    <p class="section-p">Giveaways often sign you up for newsletters. Unsubscribe once a giveaway is over. Only senders your mail provider verified are unsubscribed automatically; for others you decide in the browser.</p>
+    ${senders.map(s => `<article class="mail sender ${s.status}" data-testid="sender">
+      <div class="m-subj">${esc(s.name || s.domain)}</div>
+      <div class="m-meta">${esc(s.domain)}${s.giveaway_title ? ' – from: <b>' + esc(s.giveaway_title) + '</b>' : ''}</div>
+      <div class="m-meta">${esc(stateTxt(s))}${s.verified ? '' : ' – sender not verified'}</div>
+      ${s.status !== 'unsubscribed' ? `<div class="row"><button class="pb" data-unsub="${esc(s.domain)}">Unsubscribe</button></div>` : ''}
+    </article>`).join('')}`);
 }
 
 async function showSetup(){
@@ -251,15 +309,22 @@ async function showSetup(){
     <p>End dates, last run: ${st('recheck')}</p>
     <p>Inbox (${s.imap ? 'set up' : '<span class="err">not set up yet</span>'}), last run: ${st('mail')}</p>
     <div class="row"><button class="pb" data-run="search">Search now</button><button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div></div>
+  <div class="panel" id="interests"><h2>Your interests</h2>
+    <p>Tap once for “want”, twice for “don’t want”. Wanted prizes come first, unwanted ones go to Filtered out.</p>
+    <div class="cats" id="cats"></div></div>
   <div class="panel"><h2>Blocked words</h2>
     <p>Giveaways with one of these words in the title are filtered out. Separate them with commas.</p>
     <textarea id="blocked" aria-label="Blocked words" placeholder="e.g. Kreuzfahrt, Lotto, Casino"></textarea>
     <div class="row"><button class="pb" id="saveblocked">Save blocked words</button></div></div>
+  <div class="panel"><h2>Diagnostics</h2>
+    <p>After a few days, export this and send it to whoever helps you tune the add-on. It contains what the detection found – no profile, no mail texts, no keys, and your name is masked.</p>
+    <div class="row"><a class="pb" href="api/diagnostics" download="contest-assistant-diagnostics.json" data-testid="diag">Export diagnostics</a></div></div>
   <div class="panel"><h2>Stay safe</h2>
     <p>Use a separate email address just for giveaways. Its spam folder is checked too, because win mails often land there.</p>
     <p>Real prizes never cost money. Anyone asking for fees, shipping costs or bank details is running a scam.</p>
     <p>Leave partner marketing boxes unticked, otherwise your address gets passed on. Only give your phone number when it’s required.</p></div>`;
   loadFeeds();
+  loadInterests();
   const h = $('#hahost'), pt = $('#haport');
   let saved = {}; try { saved = JSON.parse(localStorage.getItem('ca-script') || '{}'); } catch {}
   h.value = saved.host || (/^(\d+\.){3}\d+$|\.local$/.test(location.hostname) ? location.hostname : '');
@@ -305,6 +370,46 @@ async function showSetup(){
   $('#cpy').onclick = async () => { try { await navigator.clipboard.writeText(href); toast('Code copied'); } catch { prompt('Copy the code:', href); } };
 }
 
+async function loadInterests(){
+  const r = await api('interests');
+  let likes = new Set(r.likes), dislikes = new Set(r.dislikes);
+  const draw = () => {
+    $('#cats').innerHTML = r.categories.map(c => {
+      const st = likes.has(c.key) ? 'like' : dislikes.has(c.key) ? 'dislike' : '';
+      const label = st === 'like' ? `✓ ${c.label}` : st === 'dislike' ? `✕ ${c.label}` : c.label;
+      return `<button class="cat ${st}" data-cat="${c.key}" aria-pressed="${st === 'like'}">${esc(label)}</button>`;
+    }).join('');
+  };
+  draw();
+  $('#cats').onclick = async e => {
+    const b = e.target.closest('[data-cat]'); if(!b) return;
+    const k = b.dataset.cat;
+    if(likes.has(k)){ likes.delete(k); dislikes.add(k); }
+    else if(dislikes.has(k)){ dislikes.delete(k); }
+    else likes.add(k);
+    draw();
+    await api('interests', {method:'POST', body:JSON.stringify({likes:[...likes], dislikes:[...dislikes]})});
+    stats();
+  };
+}
+
+async function showStats(){
+  const s = await api('stats');
+  const max = Math.max(1, ...s.months.map(m => m.entries));
+  const MF = new Intl.DateTimeFormat('en-GB', {month:'short'});
+  $('#main').innerHTML = `
+    <div class="summary small"><div class="stat"><span class="v">${s.entered}</span><span class="l">Entries</span></div>
+      <div class="stat"><span class="v ${s.won ? 'win' : ''}">${s.won}</span><span class="l">Wins</span></div>
+      <div class="stat"><span class="v">${s.win_rate}%</span><span class="l">Win rate</span></div></div>
+    <div class="panel"><h2>Entries per month</h2>
+      <div class="bars" role="img" aria-label="Entries per month">${s.months.map(m => `<div class="bar"><span class="bn">${m.entries}</span>
+        <span class="bf" style="height:${Math.round(m.entries / max * 100)}%"></span><span class="bl">${MF.format(new Date(m.month + '-15'))}</span></div>`).join('')}</div></div>
+    <div class="panel"><h2>Prizes</h2>
+      <p>${plural(s.won,'win','wins')}, ${s.received} received, worth <b>${fmtEuro(s.value)}</b> in total.</p></div>
+    <div class="panel"><h2>Your data</h2>
+      <p>Data deletion requested at ${plural(s.deletions,'organizer','organizers')}. Unsubscribed from ${plural(s.unsubscribed,'newsletter','newsletters')}.</p></div>`;
+}
+
 async function loadFeeds(){
   const f = await api('feeds');
   const rows = f.from_config.map(u => `<li><span>${esc(u)}</span><span class="src">from Configuration</span></li>`)
@@ -333,6 +438,26 @@ async function askIfEntered(){
 document.addEventListener('visibilitychange', askIfEntered);
 window.addEventListener('focus', askIfEntered);
 
+async function unsub(domain){
+  const r = await api(`senders/${encodeURIComponent(domain)}/unsubscribe`, {method:'POST'});
+  if(r.done){ toast('Unsubscribed'); return showMails(); }
+  if(!r.open){ toast('This sender has no unsubscribe link. Mark its mails as spam in GMX.'); return; }
+  const safe = /^(https:\/\/|mailto:)/i.test(r.open) ? r.open : null;
+  if(!safe) return toast('Unsupported unsubscribe link');
+  if(!r.verified && !confirm('This sender isn’t verified. Unsubscribing tells a spammer your address works – marking it as spam is safer. Open the unsubscribe link anyway?')) return;
+  window.open(safe, '_blank', 'noopener,noreferrer');
+  await api(`senders/${encodeURIComponent(domain)}/status`, {method:'POST', body:JSON.stringify({status:'unsubscribed'})});
+  toast('Finish unsubscribing in the page that opened'); showMails();
+}
+
+$('#main').addEventListener('submit', async e => {
+  const f = e.target.closest('form[data-prize]'); if(!f) return;
+  e.preventDefault();
+  const r = await api(`giveaways/${f.dataset.prize}/prize`, {method:'POST', body:JSON.stringify({
+    prize: f.prize.value, value: f.value.value, received: f.received.checked})});
+  toast(r.error || 'Saved'); render();
+});
+
 async function runNow(job){
   await api('run/' + job, {method:'POST'});
   toast({search:'Searching, this takes a few minutes', recheck:'Checking end dates', mail:'Checking your inbox'}[job]);
@@ -341,6 +466,7 @@ async function runNow(job){
 
 function render(){
   if(tab === 'mails') return showMails();
+  if(tab === 'stats') return showStats();
   if(tab === 'setup') return showSetup();
   return showGiveaways(tab);
 }
@@ -355,6 +481,8 @@ $('#main').addEventListener('click', async e => {
   if(o){ remember(+o.dataset.open, o.dataset.title); return; }
   const c = e.target.closest('[data-copy]');
   if(c){ try { await navigator.clipboard.writeText(c.dataset.copy); c.classList.add('done'); toast('Copied: ' + c.dataset.copy); } catch { prompt('Copy:', c.dataset.copy); } return; }
+  const u = e.target.closest('[data-unsub]');
+  if(u) return unsub(u.dataset.unsub);
   const d = e.target.closest('[data-delfeed]');
   if(d){ await api('feeds', {method:'DELETE', body:JSON.stringify({url:d.dataset.delfeed})}); toast('Feed removed'); return loadFeeds(); }
   const a = e.target.closest('[data-act]'); if(a) return act(a);

@@ -2,8 +2,10 @@ import base64
 import collections
 import hashlib
 import hmac
+import json
 import logging
 import os
+import re
 import threading
 import time
 from urllib.parse import urlparse
@@ -14,6 +16,7 @@ import bookmarklet
 import config
 import finder
 import mailwatch
+import net
 import notify
 import reminders
 import store
@@ -153,10 +156,20 @@ def fonts(name):
 def list_giveaways():
     status = request.args.get("status", "new")
     statuses = ("filtered", "ignored") if status == "filtered" else (status,)
-    order = "entered_at DESC" if status in ("entered", "won") else \
-        "CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends ASC, score DESC"
+    likes = [c for c in (store.get_setting("interests", []) or []) if c in finder.CATEGORIES]
+    args = list(statuses)
+    if status in ("entered", "won"):
+        order = "entered_at DESC"
+    else:
+        # your interests first, then whatever ends soonest, then more winners, then the legit score
+        like_marks = ",".join("?" * len(likes)) or "''"
+        order = (f"CASE WHEN category IN ({like_marks}) THEN 0 ELSE 1 END, CASE WHEN ends IS NULL THEN 1 ELSE 0 END, "
+                 "ends ASC, COALESCE(prizes,1) DESC, score DESC")
+        args += likes
     marks = ",".join("?" * len(statuses))
-    rows = store.q(f"SELECT * FROM giveaways WHERE status IN ({marks}) ORDER BY {order} LIMIT 300", statuses)
+    rows = store.q(f"SELECT * FROM giveaways WHERE status IN ({marks}) ORDER BY {order} LIMIT 300", tuple(args))
+    for g in rows:
+        g["interest"] = g.get("category") in likes
     return jsonify(with_open(rows))
 
 
@@ -220,6 +233,190 @@ def set_result(gid):
         abort(400)
     store.x("UPDATE giveaways SET result=?, result_at=? WHERE id=?", (res, time.time(), gid))
     return jsonify({"ok": True})
+
+
+@app.post("/api/giveaways/<int:gid>/prize")
+def set_prize(gid):
+    b = body()
+    prize = str(b.get("prize") or "").strip()[:200] or None
+    raw = str(b.get("value") or "").strip().replace("€", "").replace(" ", "")
+    if "," in raw:                      # German format: 1.499,90
+        raw = raw.replace(".", "").replace(",", ".")
+    try:
+        value = round(float(raw), 2) if raw else None
+        if value is not None and value != value:   # NaN
+            raise ValueError
+    except ValueError:
+        return jsonify({"error": "Enter the value as a number, e.g. 499 or 49,90"}), 400
+    if value is not None and not 0 <= value <= 10_000_000:
+        return jsonify({"error": "That value looks wrong"}), 400
+    received = time.time() if b.get("received") else None
+    store.x("UPDATE giveaways SET prize=?, prize_value=?, received_at=CASE WHEN ? IS NULL THEN NULL "
+            "ELSE COALESCE(received_at, ?) END WHERE id=? AND status='won'", (prize, value, received, received, gid))
+    return jsonify({"ok": True})
+
+
+# --- data deletion at the organizer (DSGVO Art. 17 / 21) ---------------------------
+
+def deletion_text(g, cfg, email):
+    name = " ".join(x for x in ((cfg.get("first_name") or "").strip(), (cfg.get("last_name") or "").strip()) if x)
+    me = (cfg.get("email") or "").strip()
+    subject = f"Löschung meiner Daten – Gewinnspiel „{g['title'][:80]}“"
+    body = (
+        "Sehr geehrte Damen und Herren,\n\n"
+        f"ich habe an Ihrem Gewinnspiel „{g['title'][:120]}“ teilgenommen ({g.get('url_final') or g['url']}).\n\n"
+        "Hiermit widerrufe ich meine Einwilligung in die Nutzung meiner Daten zu Werbezwecken "
+        "(Art. 7 Abs. 3 DSGVO) und widerspreche der Verarbeitung zu Werbezwecken (Art. 21 Abs. 2 DSGVO).\n\n"
+        "Bitte löschen Sie alle zu meiner Person gespeicherten Daten (Art. 17 DSGVO), soweit keine gesetzlichen "
+        "Aufbewahrungspflichten entgegenstehen, und bestätigen Sie mir die Löschung.\n\n"
+        "Zur Zuordnung:\n"
+        f"Name: {name}\n"
+        f"E-Mail: {me}\n\n"
+        "Mit freundlichen Grüßen\n"
+        f"{name}\n"
+    )
+    return {"to": email, "subject": subject, "body": body}
+
+
+@app.get("/api/giveaways/<int:gid>/privacy")
+def privacy_contact(gid):
+    g = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
+    if not g:
+        return jsonify({"error": "not found"}), 404
+    email = g.get("privacy_email")
+    if not email:
+        try:
+            email, _pages = finder.find_privacy_contact(g.get("url_final") or g["url"])
+        except Exception as e:  # noqa: BLE001
+            log.info("privacy contact lookup failed: %s", e)
+            email = None
+        if email:
+            store.x("UPDATE giveaways SET privacy_email=? WHERE id=?", (email, gid))
+    return jsonify(deletion_text(g, config.options(), email))
+
+
+@app.post("/api/giveaways/<int:gid>/deletion-requested")
+def deletion_requested(gid):
+    done = bool(body().get("done", True))
+    store.x("UPDATE giveaways SET deletion_requested_at=? WHERE id=?", (time.time() if done else None, gid))
+    return jsonify({"ok": True})
+
+
+# --- newsletters -----------------------------------------------------------------
+
+@app.get("/api/senders")
+def list_senders():
+    rows = store.q("SELECT s.*, g.title AS giveaway_title, g.active AS giveaway_active, g.status AS giveaway_status "
+                   "FROM senders s LEFT JOIN giveaways g ON g.id=s.giveaway_id "
+                   "ORDER BY CASE s.status WHEN 'still_sending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, "
+                   "CASE WHEN s.giveaway_id IS NULL THEN 1 ELSE 0 END, s.mails DESC LIMIT 200")
+    return jsonify(rows)
+
+
+@app.post("/api/senders/<domain>/unsubscribe")
+def unsubscribe(domain):
+    row = store.q("SELECT * FROM senders WHERE domain=?", (domain,), one=True)
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    url = row["unsub_url"] if (row["unsub_url"] or "").startswith("https://") else None
+    # one-click only for senders your mail provider verified – for anyone else, an unsubscribe request
+    # would just confirm to a spammer that your address is read
+    if url and row["one_click"] and row["verified"]:
+        try:
+            r = net.post(url, data={"List-Unsubscribe": "One-Click"},
+                         headers={"User-Agent": finder.HEADERS["User-Agent"],
+                                  "Content-Type": "application/x-www-form-urlencoded"})
+            if 200 <= r.status_code < 300:
+                store.x("UPDATE senders SET status='unsubscribed', unsubscribed_at=? WHERE domain=?",
+                        (time.time(), domain))
+                return jsonify({"ok": True, "done": True})
+        except Exception as e:  # noqa: BLE001
+            log.info("one-click unsubscribe failed for %s: %s", domain, e)
+    mailto = row["unsub_mailto"] if (row["unsub_mailto"] or "").lower().startswith("mailto:") else None
+    return jsonify({"ok": True, "done": False, "open": url or mailto, "verified": bool(row["verified"])})
+
+
+@app.post("/api/senders/<domain>/status")
+def sender_status(domain):
+    st = body().get("status")
+    if st not in ("unsubscribed", "active"):
+        abort(400)
+    store.x("UPDATE senders SET status=?, unsubscribed_at=? WHERE domain=?",
+            (st, time.time() if st == "unsubscribed" else None, domain))
+    return jsonify({"ok": True})
+
+
+# --- interests, stats, diagnostics -----------------------------------------------
+
+@app.get("/api/interests")
+def get_interests():
+    return jsonify({"categories": [{"key": k, "label": v[0]} for k, v in finder.CATEGORIES.items()],
+                    "likes": store.get_setting("interests", []), "dislikes": store.get_setting("dislikes", [])})
+
+
+@app.post("/api/interests")
+def set_interests():
+    b = body()
+    likes = [c for c in b.get("likes", []) if c in finder.CATEGORIES]
+    dislikes = [c for c in b.get("dislikes", []) if c in finder.CATEGORIES and c not in likes]
+    store.set_setting("interests", likes)
+    store.set_setting("dislikes", dislikes)
+    # apply right away: new giveaways you don't want move to "Filtered out", and back if you change your mind
+    if dislikes:
+        marks = ",".join("?" * len(dislikes))
+        store.x(f"UPDATE giveaways SET status='filtered' WHERE status='new' AND category IN ({marks})", tuple(dislikes))
+    for g in store.q("SELECT id, category, flags FROM giveaways WHERE status='filtered' AND flags LIKE '%Not interested%'"):
+        if g["category"] not in dislikes:
+            flags = [f for f in g["flags"] if not f.startswith("Not interested")]
+            store.x("UPDATE giveaways SET status='new', flags=? WHERE id=? AND score>=?",
+                    (json.dumps(flags, ensure_ascii=False), g["id"], int(config.options().get("min_score", 60))))
+    for g in store.q("SELECT id, category, flags FROM giveaways WHERE status='filtered'"):
+        if g["category"] in dislikes and not any(f.startswith("Not interested") for f in g["flags"]):
+            store.x("UPDATE giveaways SET flags=? WHERE id=?",
+                    (json.dumps(g["flags"] + ["Not interested: " + finder.CATEGORIES[g["category"]][0]],
+                                ensure_ascii=False), g["id"]))
+    notify.update_sensors()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/stats")
+def get_stats():
+    return jsonify(store.stats())
+
+
+@app.get("/api/diagnostics")
+def diagnostics():
+    """What the detection did, without anything personal: no profile, no mail text, no keys, no addresses."""
+    gws = store.q("SELECT id, title, domain, status, score, flags, good, ends, active, daily, category, prizes, "
+                  "result, entries FROM giveaways ORDER BY found_at DESC LIMIT 500")
+    mails = store.q("SELECT kind, flags, subject, sender, giveaway_id FROM mails WHERE kind != 'other' "
+                    "ORDER BY seen_at DESC LIMIT 300")
+    # subjects like "Hallo Christian, …" would carry your name – mask everything from your profile
+    cfg = config.options()
+    mine = sorted({str(cfg.get(k) or "").strip() for k in ("first_name", "last_name", "email", "street", "city",
+                                                            "phone", "imap_user", "postal_code", "house_number",
+                                                            "birth_date")} - {""}, key=len, reverse=True)
+
+    def mask(text):
+        text = str(text or "")
+        for v in mine:
+            if len(v) >= 3:
+                text = re.sub(re.escape(v), "[you]", text, flags=re.I)
+        return text
+
+    for m in mails:
+        addr = (m.pop("sender") or "").rsplit("@", 1)
+        m["sender_domain"] = addr[1].strip(">").lower() if len(addr) == 2 else ""
+        m["subject"] = mask(m["subject"])
+    for g in gws:
+        g["title"] = mask(g["title"])
+    senders = store.q("SELECT domain, mails, one_click, verified, status, giveaway_id IS NOT NULL AS linked FROM senders")
+    out = {"version": userscript.VERSION, "created": time.strftime("%Y-%m-%d %H:%M"),
+           "state": {k: {"error": v["error"], "result": v["result"]} for k, v in STATE.items()},
+           "giveaways": gws, "mails": mails, "newsletters": senders}
+    return (json.dumps(out, ensure_ascii=False, indent=1), 200,
+            {"Content-Type": "application/json; charset=utf-8",
+             "Content-Disposition": 'attachment; filename="contest-assistant-diagnostics.json"'})
 
 
 @app.get("/api/mails")

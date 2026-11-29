@@ -80,6 +80,59 @@ END_PATTERNS = [
     re.compile(_KW + r"[^\d]{0,30}?" + _MON + r"\s+(?P<d>\d{1,2})(st|nd|rd|th)?,?\s+(?P<y>\d{4})", re.I),
 ]
 
+# prize categories – keys are stored, labels are shown in the UI
+CATEGORIES = {
+    "tech": ("Tech", r"smartphone|iphone|samsung galaxy|handy|laptop|notebook|tablet|ipad|kopfhörer|headphones|"
+                     r"spielkonsole|playstation|xbox|nintendo|fernseher|\btv\b|smartwatch|kamera|drohne|lautsprecher|"
+                     r"soundbar|gaming|pc\b|monitor"),
+    "travel": ("Travel", r"reise|urlaub|hotel|flug|kurztrip|wellness|städtetrip|kreuzfahrt|übernachtung|travel|trip"),
+    "vouchers": ("Vouchers", r"gutschein|voucher|einkaufsgutschein|wertgutschein|guthaben|gift ?card"),
+    "cash": ("Cash", r"bargeld|in bar\b|\bcash\b|geldgewinn|geldpreis|euro auf die hand"),
+    "household": ("Household", r"küchenmaschine|kaffeevollautomat|kaffeemaschine|staubsauger|saugroboter|airfryer|"
+                               r"heißluftfritteuse|grill|waschmaschine|thermomix|mixer|haushalt"),
+    "mobility": ("Mobility", r"e-bike|ebike|fahrrad|\bauto\b|neuwagen|e-scooter|roller|leasing"),
+    "beauty": ("Beauty", r"kosmetik|beauty|parfum|parfüm|pflegeset|make-up|hautpflege|haarpflege"),
+    "fashion": ("Fashion", r"mode\b|sneaker|kleidung|fashion|schuhe|handtasche|outfit"),
+    "tickets": ("Tickets", r"tickets?\b|konzert|festival|freikarten|eintrittskarten|vip"),
+    "family": ("Kids & family", r"spielzeug|kinder|baby|lego|familie|kinderwagen"),
+    "food": ("Food & drink", r"lebensmittel|wein|genuss|jahresvorrat|schokolade|\bbier\b|kochbox|grillpaket"),
+}
+_CAT_RE = {k: re.compile(v[1], re.I) for k, v in CATEGORIES.items()}
+
+PRIZES_RE = re.compile(
+    r"(?:verlos\w*|vergeben|gewinne?n?|zu gewinnen)\s+(?:wir\s+|es\s+)?(?:insgesamt\s+)?(\d{1,3})\s*(?:x|×|mal|stück)?\b"
+    r"|(\d{1,3})\s*(?:x|×)\s+\w"
+    r"|(\d{1,3})\s+(?:gewinner|preise|pakete|exemplare|sets|gutscheine)",
+    re.I,
+)
+
+
+def detect_category(title, text):
+    """Best-matching category: the title counts three times as much as the page text."""
+    best, best_score = None, 0
+    t, body = (title or ""), (text or "")[:4000]
+    for key, rx in _CAT_RE.items():
+        score = 3 * len(rx.findall(t)) + len(rx.findall(body))
+        if score > best_score:
+            best, best_score = key, score
+    return best
+
+
+def prize_count(text):
+    """How many winners there are, if the page says so (1–500)."""
+    counts = []
+    text = (text or "")[:6000]
+    for m in PRIZES_RE.finditer(text):
+        # "Gewinne 100 € …" is an amount, not 100 winners
+        if re.match(r"\s*(€|eur\b|euro|%|,\d|\.\d{3})", text[m.end():m.end() + 8], re.I) or \
+                re.search(r"[€$]\s*$", text[max(0, m.start() - 2):m.start()]):
+            continue
+        n = next((int(g) for g in m.groups() if g), 0)
+        if 1 <= n <= 500:
+            counts.append(n)
+    return max(counts) if counts else None
+
+
 # links on news/directory pages that lead to the actual giveaway
 CTA_RE = re.compile(
     r"zum\s+gewinnspiel|zur\s+aktion|zur\s+teilnahme|jetzt\s+teilnehmen|hier\s+teilnehmen|jetzt\s+mitmachen"
@@ -142,6 +195,7 @@ def _cta_target(soup, page_url):
 
 def analyze(url, follow=True):
     res = {"score": 50, "flags": [], "good": [], "ends": None, "title": None, "active": "unknown", "daily": False,
+           "category": None, "prizes": None,
            "domain": urlparse(url).hostname, "url_final": url, "via": None}
     try:
         r = net.get(url, headers=HEADERS, timeout=15)
@@ -201,6 +255,8 @@ def analyze(url, follow=True):
     if res["ends"]:
         score += 5
     res["daily"] = bool(DAILY_RE.search(text))
+    res["category"] = detect_category(res["title"], text)
+    res["prizes"] = prize_count(text)
 
     if ENDED_RE.search(text):
         res["active"] = "ended"
@@ -227,23 +283,27 @@ def add(url, title=None, source="manual", cfg=None, manual=False):
         return None, False
 
     title = (title or a["title"] or a["domain"] or url)[:200]
+    category = detect_category(title, "") or a.get("category")
     blocked = [w for w in (cfg.get("blocked_words") or []) if w and w.lower() in title.lower()]
+    disliked = category in (store.get_setting("dislikes", []) or [])
     min_score = int(cfg.get("min_score", 60))
 
     status = "new"
     if a["active"] == "ended":
         status = "expired"
-    elif not manual and (blocked or a["score"] < min_score):
+    elif not manual and (blocked or disliked or a["score"] < min_score):
         status = "filtered"
     if blocked:
         a["flags"].append("Blocked word: " + ", ".join(blocked))
+    if disliked:
+        a["flags"].append("Not interested: " + CATEGORIES[category][0])
 
     gid = store.x(
         "INSERT INTO giveaways(url,url_final,title,source,domain,ends,score,flags,good,status,found_at,"
-        "active,checked_at,daily) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "active,checked_at,daily,category,prizes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (url, a["url_final"], title, source, a["domain"], a["ends"], a["score"],
          json.dumps(a["flags"], ensure_ascii=False), json.dumps(a["good"], ensure_ascii=False),
-         status, time.time(), a["active"], time.time(), int(a["daily"])),
+         status, time.time(), a["active"], time.time(), int(a["daily"]), category, a.get("prizes")),
     )
     return gid, status == "new"
 
@@ -312,3 +372,63 @@ def run(cfg):
             time.sleep(1)  # be gentle with the sites
     log.info("Search done: %s checked, %s new", found, new)
     return {"checked": found, "new": new, **recheck()}
+
+
+# --- contact for data deletion (DSGVO) ------------------------------------------
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}")
+LEGAL_LINK = re.compile(r"datenschutz|privacy|impressum|imprint|legal|kontakt|contact", re.I)
+PRIVACY_LOCAL = re.compile(r"^(datenschutz|privacy|dsb|dpo|gdpr|dsgvo|data.?protection)", re.I)
+GENERIC_LOCAL = re.compile(r"^(info|kontakt|contact|service|support|hello|hallo|kundenservice|mail)", re.I)
+IGNORE_EMAIL = re.compile(r"\.(png|jpe?g|gif|svg|webp)$|example\.|sentry|wixpress|@2x", re.I)
+
+
+def _emails(html, page_url):
+    soup = BeautifulSoup(html, "html.parser")
+    found = []
+    for a in soup.find_all("a", href=True):
+        if a["href"].lower().startswith("mailto:"):
+            found.append(a["href"][7:].split("?")[0])
+    text = soup.get_text(" ", strip=True)[:300_000]
+    text = text.replace(" (at) ", "@").replace("(at)", "@").replace("[at]", "@").replace(" @ ", "@")
+    found += EMAIL_RE.findall(text)
+    out = []
+    for e in found:
+        e = e.strip().strip(".").lower()
+        if EMAIL_RE.fullmatch(e) and not IGNORE_EMAIL.search(e) and e not in out:
+            out.append(e)
+    return out, soup
+
+
+def find_privacy_contact(url):
+    """Looks on the giveaway page and its imprint/privacy pages (same site only) for an email address.
+    Prefers addresses like datenschutz@…, then info@…. Returns (email or None, pages checked)."""
+    page = net.get(url, headers=HEADERS, timeout=15)
+    emails, soup = _emails(page.content, page.url)
+    site = base_domain(urlparse(page.url).hostname)
+    pages = [page.url]
+    links = []
+    for a in soup.find_all("a", href=True):
+        href = urljoin(page.url, a["href"])
+        if net.is_http(href) and base_domain(urlparse(href).hostname) == site and \
+                LEGAL_LINK.search(a.get_text(" ", strip=True) + " " + a["href"]) and href not in links:
+            links.append(href)
+    for href in links[:3]:
+        try:
+            r = net.get(href, headers=HEADERS, timeout=15)
+        except Exception:  # noqa: BLE001
+            continue
+        pages.append(r.url)
+        more, _ = _emails(r.content, r.url)
+        emails += [e for e in more if e not in emails]
+    # addresses on the organizer's own domain always win – a page could list someone else's address
+    own = [e for e in emails if base_domain(e.split("@")[1]) == site]
+    other = [e for e in emails if e not in own]
+    for group in (own, other):
+        for rx in (PRIVACY_LOCAL, GENERIC_LOCAL):
+            for e in group:
+                if rx.search(e.split("@")[0]):
+                    return e, pages
+        if group:
+            return group[0], pages
+    return None, pages

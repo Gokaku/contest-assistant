@@ -118,3 +118,21 @@ def get(url, headers=None, timeout=15, max_bytes=MAX_BYTES):
             r._content_consumed = True
             return r
     raise requests.TooManyRedirects(f"More than {MAX_REDIRECTS} redirects")
+
+
+def post(url, data, headers=None, timeout=15):
+    """A single POST (no redirects followed) with the same checks as get(). Used for one-click unsubscribe."""
+    check(url)
+    with requests.Session() as sess:
+        sess.trust_env = False
+        _guard.on, _guard.blocked = True, None
+        try:
+            r = sess.post(url, data=data, headers=headers, timeout=timeout, allow_redirects=False)
+        except requests.ConnectionError:
+            if _guard.blocked:
+                raise _guard.blocked from None
+            raise
+        finally:
+            _guard.on = False
+    r._content = r.content[:100_000]
+    return r

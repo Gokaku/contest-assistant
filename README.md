@@ -15,6 +15,9 @@ The detection is tuned for German giveaways and mails and also understands Engli
 - **Daily giveaways and Advent calendars:** recognised automatically and listed under *Enter again today* until they end.
 - **Tracks your entries:** *New*, *Entered*, *Won*, *Expired* and *Filtered out*, with the date you entered and the result.
 - **Watches your inbox (IMAP, read-only):** recognises win mails, rejections, confirmation mails (double opt-in) and **fake win mails** (fees, gift cards, bank details, time pressure, short links). Mails are matched to your entries by sender domain, and the result is set on the ticket.
+- **Interests:** choose prize categories you want or don't want; tickets show the category and number of winners.
+- **Newsletters and data deletion:** unsubscribe from giveaway newsletters (one tap for verified senders) and send GDPR deletion requests to organizers once a giveaway is over.
+- **Wins and stats:** prize, value and delivery per win; entries per month, win rate and total value.
 - **Watches your spam folder:** found automatically, with a connection test in the Setup tab.
 - **Notifications:** push to your phone (`notify_service`) and a Home Assistant notification for new giveaways, giveaways ending tomorrow you haven't entered, daily giveaways, wins, scam warnings and confirmation mails.
 - **Sensors:** `sensor.contest_assistant_new`, `_entered`, `_won`, `_win_mails`, `_daily_due` and `_ending_soon` for your dashboard.

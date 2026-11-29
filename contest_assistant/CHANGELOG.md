@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+
+- **Your interests:** pick the prize categories you want and don't want (Setup). Wanted prizes come first, unwanted ones go to Filtered out. Tickets show the category and how many winners there are; more winners rank higher.
+- **Newsletters:** every sender with an unsubscribe link is listed under Inbox → Newsletters, linked to its giveaway. Verified senders are unsubscribed with one tap (RFC 8058 one-click); for unverified senders you decide in the browser, because unsubscribing confirms your address to spammers. Senders that keep mailing after you unsubscribed are flagged.
+- **Data deletion:** for giveaways that are over, "Request data deletion" finds the organizer's privacy address on their website and prepares a GDPR request (Art. 17/21) you send from your mail app.
+- **Wins:** note the prize, its value and when it arrived. The Won tab shows totals.
+- **Stats:** entries per month, wins, win rate, prize value, deletion requests and unsubscribes.
+- **Diagnostics export** (Setup): what the detection found, without your details, mail texts or keys.
+- Security: only verified mails can change a verified sender's unsubscribe link; organizer addresses on their own domain always win; privacy lookups stay on the giveaway's site and use the same network protection as everything else.
+
 ## 1.3.2 – second security review
 
 **Install the auto-fill script again from Setup after updating** (new signing key).
