@@ -112,3 +112,22 @@ def test_answer_hint_chip(page, app_url, env):
     t = page.get_by_test_id("ticket").filter(has_text="Quiz")
     expect(t).to_contain_text("Answer hint: Paris <img src=x>")
     assert t.locator("img").count() == 0
+
+
+def test_directory_sites_are_filtered_out(fin, site, monkeypatch):
+    """Giveaways stuck on a directory like mitspiel.com can't be entered there – they go to Filtered out."""
+    finder, store = fin
+    monkeypatch.setattr(finder, "DIRECTORIES", finder.DIRECTORIES | {"127.0.0.1"})   # the test site plays mitspiel.com
+    gid, is_new = finder.add(f"{site}/form.html", cfg={"min_score": 60})
+    g = store.q("SELECT status, score, flags FROM giveaways WHERE id=?", (gid,), one=True)
+    assert not is_new and g["status"] == "filtered" and g["score"] <= 20
+    assert finder.DIRECTORY_FLAG in g["flags"]
+    # found before this rule: re-sorted on the next run
+    old = store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,flags,found_at) VALUES"
+                  "('https://www.mitspiel.com/gewinnspiel/x','https://www.mitspiel.com/gewinnspiel/x',"
+                  "'Bros Company Gewinnspiel 2026','www.mitspiel.com','new',100,'[]',1)")
+    keep = store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,flags,found_at) VALUES"
+                   "('https://www.real-shop.de/gs','https://www.real-shop.de/gs','Echt','www.real-shop.de','new',90,'[]',1)")
+    assert finder.refilter_directories() == 1
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (old,), one=True)["status"] == "filtered"
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (keep,), one=True)["status"] == "new"

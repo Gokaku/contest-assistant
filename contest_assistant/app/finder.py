@@ -141,6 +141,10 @@ CTA_RE = re.compile(
     r"|hier\s+mitmachen|teilnehmen|mitmachen|zum\s+original|enter\s+now|enter\s+here|go\s+to\s+(the\s+)?giveaway",
     re.I,
 )
+# Sites that only list giveaways from others (or make you register with them). If the add-on doesn't get from
+# there to the organizer's own page, you can't enter – those entries go to "Filtered out".
+DIRECTORIES = {"mitspiel.com", "supergewinne.de", "gewinnspielverzeichnis.de", "mydealz.de"}
+DIRECTORY_FLAG = "Directory site – you can't enter here (no link to the organizer found)"
 SOCIAL = {"facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "youtube.com", "google.com",
           "whatsapp.com", "pinterest.com", "linkedin.com", "t.me", "apple.com"}
 
@@ -316,10 +320,15 @@ def add(url, title=None, source="manual", cfg=None, manual=False, answer=None):
     disliked = category in (store.get_setting("dislikes", []) or [])
     min_score = int(cfg.get("min_score", 60))
 
+    directory = base_domain(a["domain"]) in DIRECTORIES
+    if directory:
+        a["flags"].append(DIRECTORY_FLAG)
+        a["score"] = min(a["score"], 20)
+
     status = "new"
     if a["active"] == "ended":
         status = "expired"
-    elif not manual and (blocked or disliked or a["score"] < min_score):
+    elif directory or (not manual and (blocked or disliked or a["score"] < min_score)):
         status = "filtered"
     if blocked:
         a["flags"].append("Blocked word: " + ", ".join(blocked))
@@ -335,6 +344,19 @@ def add(url, title=None, source="manual", cfg=None, manual=False, answer=None):
          answer or a.get("answer")),
     )
     return gid, status == "new"
+
+
+def refilter_directories():
+    """Moves giveaways that are stuck on a directory site to "Filtered out" (also ones found before this rule)."""
+    moved = 0
+    for g in store.q("SELECT id, domain, flags, score FROM giveaways WHERE status='new'"):
+        if base_domain(g["domain"]) in DIRECTORIES:
+            flags = g["flags"] if isinstance(g["flags"], list) else []
+            store.x("UPDATE giveaways SET status='filtered', score=MIN(score, 20), flags=? WHERE id=?",
+                    (json.dumps(flags + ([DIRECTORY_FLAG] if DIRECTORY_FLAG not in flags else []), ensure_ascii=False),
+                     g["id"]))
+            moved += 1
+    return moved
 
 
 def recheck(limit=40, max_age_h=20):
@@ -458,6 +480,7 @@ def read_source(url):
 
 
 def run(cfg):
+    refilter_directories()
     sources = active_sources(cfg)
     if not sources:
         return {"note": "No sources switched on", **recheck()}

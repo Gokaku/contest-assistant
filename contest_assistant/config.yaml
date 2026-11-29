@@ -1,5 +1,5 @@
 name: Contest Assistant
-version: "1.6.5"
+version: "1.6.6"
 slug: contest_assistant
 description: Finds legit giveaways, pre-fills entry forms and watches your inbox for wins.
 url: https://github.com/Gokaku/contest-assistant

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.6
+
+- Giveaways stuck on a directory site (mitspiel.com, and the directories the add-on searches itself) go to **Filtered out**: you can't enter there. Entries already on your list are re-sorted when the add-on starts.
+
 ## 1.6.5
 
 - "Did you enter?", short messages and the data-deletion sheet now appear at the top. In Firefox the add-on's frame can be taller than the screen, which hid their buttons at the bottom.
