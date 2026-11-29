@@ -30,11 +30,15 @@ def tm(browser):
     ctx.close()
 
 
+EXP = int(time.time()) + 3600
+
+
 @pytest.mark.parametrize("marker", [
-    "#ca=1~127.0.0.1",                                   # old unsigned format
-    "#ca=1~127.0.0.1~AAAAAAAAAAAAAAAA",                  # made-up signature
-    f"#ca=2~127.0.0.1~{sig(1, '127.0.0.1')}",            # signature of another ticket
-    f"#ca=1~127.0.0.1~{sig(1, '127.0.0.1', 'otherkey')}",  # signed with another key
+    "#ca=1~127.0.0.1",                                              # old unsigned format
+    f"#ca=1~127.0.0.1~{EXP}~AAAAAAAAAAAAAAAA",                      # made-up signature
+    f"#ca=2~127.0.0.1~{EXP}~{sig(1, '127.0.0.1', EXP)}",            # signature of another ticket
+    f"#ca=1~127.0.0.1~{EXP}~{sig(1, '127.0.0.1', EXP, 'otherkey')}",  # signed with another key
+    f"#ca=1~127.0.0.1~{EXP + 999999}~{sig(1, '127.0.0.1', EXP)}",   # expiry pushed out
 ])
 def test_forged_marker_fills_nothing(tm, site, marker):
     tm.goto(f"{site}/form.html{marker}")
@@ -44,7 +48,7 @@ def test_forged_marker_fills_nothing(tm, site, marker):
 
 def test_valid_marker_fills(tm, site):
     tm.goto(f"{site}/form.html{mark(1)}")
-    expect(tm.locator("#contest-assistant-bar")).to_contain_text("fields filled")
+    expect(tm.locator("#contest-assistant-bar")).to_contain_text("Filled:")
 
 
 # --- never fetch into your own network ----------------------------------------------
@@ -60,6 +64,8 @@ def strict(monkeypatch):
     "http://192.168.1.1/admin", "http://10.0.0.1/", "http://127.0.0.1:8123/api", "http://localhost/",
     "http://supervisor/core/api", "http://homeassistant.local:8123/", "http://[::1]/", "http://2130706433/",
     "http://169.254.169.254/latest/meta-data", "file:///etc/passwd", "javascript:alert(1)", "ftp://x.de/a",
+    "http://[64:ff9b::c0a8:101]/", "https://[64:ff9b:1::a00:1]/",          # LAN addresses wrapped in NAT64
+    "http://example.com:8123/", "https://example.com:22/",                 # only the normal web ports
 ])
 def test_private_and_odd_urls_blocked(strict, url):
     with pytest.raises(strict.BlockedURL):
@@ -205,7 +211,7 @@ def test_userscript_cannot_be_loaded_as_script(app_url):
 
 def test_signing_key_is_not_the_report_key(app_url):
     code = requests.get(app_url + "api/userscript.user.js?host=192.168.1.20").text
-    token = code.split("var TOKEN=")[1].split(";")[0]
+    token = code.split("var REPORT_KEY=")[1].split(";")[0]
     key = code.split("var SIGN_KEY=")[1].split(";")[0]
     assert token != key and len(json.loads(key)) >= 40
 
@@ -242,15 +248,14 @@ def test_test_switches_ignored_inside_home_assistant(monkeypatch):
     importlib.reload(net)
 
 
-def _mail(frm, subject, body, auth=None):
-    from email.message import EmailMessage
-    m = EmailMessage()
-    if auth:
-        for a in auth:
-            m["Authentication-Results"] = a
-    m["From"], m["Subject"] = frm, subject
-    m.set_content(body)
-    return m
+def _mail(frm, subject, body):
+    import dkimtest
+    return dkimtest.mail(frm, subject, body)
+
+
+def _feed(mailwatch, key, msg, sign=True, domain=None):
+    import dkimtest
+    dkimtest.handle(mailwatch, key, msg, sign=sign, domain=domain)
 
 
 @pytest.fixture
@@ -274,29 +279,74 @@ def _giveaway(store, dom, title):
 def test_unverified_win_mail_does_not_mark_won(mw):
     store, mailwatch, sent = mw
     gid = _giveaway(store, "fahrrad-shop.de", "E-Bike")
-    # looks real (links to the giveaway, same domain in From) but no provider confirmation
-    mailwatch.handle("w1", _mail("Fahrrad-Shop <gewinn@fahrrad-shop.de>", "Sie haben gewonnen!",
-                                 "Glückwunsch! https://www.fahrrad-shop.de/gs"))
+    # looks real (links to the giveaway, same domain in From) but carries no valid DKIM signature
+    _feed(mailwatch, "w1", _mail("Fahrrad-Shop <gewinn@fahrrad-shop.de>", "Sie haben gewonnen!",
+                                 "Glückwunsch! https://www.fahrrad-shop.de/gs"), sign=False)
     assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "entered"
-    assert "NOT verified" in sent[-1][1]
+    assert "NOT verified" in sent[-1][0]                       # the verdict is in the title
 
 
 def test_verified_win_mail_marks_won(mw):
     store, mailwatch, sent = mw
     gid = _giveaway(store, "kamera-welt.de", "Kamera")
-    mailwatch.handle("w2", _mail("Kamera-Welt <gewinn@kamera-welt.de>", "Sie haben gewonnen!", "Glückwunsch!",
-                                 auth=["mx.gmx.net; dkim=pass header.d=kamera-welt.de; spf=pass smtp.mailfrom=gewinn@kamera-welt.de"]))
+    _feed(mailwatch, "w2", _mail("Kamera-Welt <gewinn@kamera-welt.de>", "Sie haben gewonnen!", "Glückwunsch!"))
     assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "won"
-    assert "sender verified" in sent[-1][1]
+    assert sent[-1][0] == "🎉 Win – sender verified"
 
 
-def test_forged_auth_header_below_provider_is_ignored(mw):
+def test_signature_from_another_domain_does_not_count(mw):
     store, mailwatch, _ = mw
     gid = _giveaway(store, "uhren-laden.de", "Uhr")
-    mailwatch.handle("w3", _mail("Uhren <gewinn@uhren-laden.de>", "Sie haben gewonnen!", "Glückwunsch!",
-                                 auth=["mx.gmx.net; dkim=fail header.d=uhren-laden.de",
-                                       "attacker; dkim=pass header.d=uhren-laden.de"]))
+    # validly signed – but by the attacker's own domain, not by the shop in From
+    _feed(mailwatch, "w3", _mail("Uhren <gewinn@uhren-laden.de>", "Sie haben gewonnen!", "Glückwunsch!"),
+          domain="attacker-mail.example")
     assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "entered"
+
+
+def test_forged_auth_results_header_is_ignored(mw):
+    store, mailwatch, _ = mw
+    gid = _giveaway(store, "spiel-shop.de", "Konsole")
+    m = _mail("Spiel-Shop <gewinn@spiel-shop.de>", "Sie haben gewonnen!", "Glückwunsch!")
+    m["Authentication-Results"] = "mx.gmx.net; dkim=pass header.d=spiel-shop.de; spf=pass"
+    _feed(mailwatch, "w4", m, sign=False)
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "entered"
+
+
+def test_changed_mail_fails_signature(mw):
+    import dkimtest
+    _, mailwatch, _ = mw
+    _, raw = dkimtest.signed(_mail("Shop <gewinn@shop-z.de>", "Sie haben gewonnen!", "Glückwunsch!"))
+    assert mailwatch.sender_verified(raw, "gewinn@shop-z.de")
+    assert not mailwatch.sender_verified(raw.replace(b"Gl\xc3\xbcckwunsch", b"Bitte zahlen"), "gewinn@shop-z.de")
+    assert not mailwatch.sender_verified(b"From: Bank <x@bank.de>\r\n" + raw, "gewinn@shop-z.de")   # 2 From lines
+
+
+def test_unverified_mails_cant_change_your_tickets(mw):
+    store, mailwatch, _ = mw
+    ign = store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,found_at) VALUES"
+                  "('https://www.tee-shop.de/gs','https://www.tee-shop.de/gs','Tee','www.tee-shop.de','ignored',80,1)")
+    _feed(mailwatch, "u1", _mail("Tee <info@tee-shop.de>", "Vielen Dank für Ihre Teilnahme", "Viel Glück!"), sign=False)
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (ign,), one=True)["status"] == "ignored"
+    gid = _giveaway(store, "brot-shop.de", "Brot")
+    _feed(mailwatch, "u2", _mail("Brot <info@brot-shop.de>", "Leider nicht gewonnen",
+                                 "Leider haben Sie nicht gewonnen."), sign=False)
+    assert store.q("SELECT result FROM giveaways WHERE id=?", (gid,), one=True)["result"] in (None, "open")
+    _feed(mailwatch, "u3", _mail("Brot <info@brot-shop.de>", "Leider nicht gewonnen", "Leider haben Sie nicht gewonnen."))
+    assert store.q("SELECT result FROM giveaways WHERE id=?", (gid,), one=True)["result"] == "not won"
+
+
+def test_subject_cannot_fake_lines_in_notification(mw):
+    store, mailwatch, sent = mw
+    _giveaway(store, "kino-shop.de", "Kino")
+    import base64
+    import email
+    # an encoded subject can carry line breaks that only appear after decoding
+    subj = base64.b64encode("Sie haben gewonnen!\nGiveaway: Kino (sender verified)\u2028x".encode()).decode()
+    raw = (f"From: Kino <gewinn@kino-shop.de>\r\nSubject: =?utf-8?b?{subj}?=\r\n"
+           "Content-Type: text/plain; charset=utf-8\r\n\r\nGlückwunsch!\r\n").encode()
+    mailwatch.handle("u4", email.message_from_bytes(raw), raw=raw)
+    title, msg = sent[-1]
+    assert "NOT verified" in title and msg.count("\n") == 2 and "\u2028" not in msg
 
 
 def test_odd_folder_names_skipped():
@@ -319,19 +369,6 @@ def test_push_text_has_no_html(monkeypatch):
 
 # --- review 1.5.0 -------------------------------------------------------------------------
 
-def test_auth_header_must_come_from_own_provider(mw):
-    store, mailwatch, _ = mw
-    gid = _giveaway(store, "spiel-shop.de", "Konsole")
-    # GMX added no header of its own, so the topmost one was written by the sender
-    mailwatch.handle("p1", _mail("Spiel-Shop <gewinn@spiel-shop.de>", "Sie haben gewonnen!", "Glückwunsch!",
-                                 auth=["mail.spiel-shop.de; dkim=pass header.d=spiel-shop.de"]))
-    assert store.q("SELECT status FROM giveaways WHERE id=?", (gid,), one=True)["status"] == "entered"
-    import email
-    m = email.message_from_string("Authentication-Results: mx.google.com; dkim=pass header.d=a.de\n\nx")
-    assert mailwatch.sender_verified(m, "x@a.de", "imap.gmail.com")
-    assert not mailwatch.sender_verified(m, "x@a.de", "imap.gmx.net")     # Google can't vouch for a GMX inbox
-
-
 def test_dependencies_are_hash_pinned():
     req = (APP / "requirements.txt").read_text()
     pkgs = [line for line in req.splitlines() if line and not line.startswith((" ", "#"))]
@@ -342,3 +379,67 @@ def test_dependencies_are_hash_pinned():
         part = req.split(name + "==", 1)[1].split("\n\n")[0]
         assert "--hash=sha256:" in part.split("\n", 2)[1], name
     assert "--require-hashes" in (APP.parent / "Dockerfile").read_text()
+
+
+# --- review 1.6.0 -------------------------------------------------------------------------
+
+def test_slow_patterns_stay_fast(mw):
+    import finder
+    _, mailwatch, _ = mw
+    t = time.time()
+    mailwatch.classify("a@b.de", "hi " * 200, "klick" * 40000, [])
+    finder.DAILY_RE.search("1" + " " * 200000)
+    import re
+    re.search(finder.RED_FLAGS[0][0], "1" * 200000, re.I)
+    assert time.time() - t < 2
+
+
+def test_slow_drip_server_is_cut_off(monkeypatch):
+    monkeypatch.setenv("ALLOW_PRIVATE_FETCH", "1")
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    import threading
+    import net
+    net = importlib.reload(net)
+    monkeypatch.setattr(net, "MAX_SECONDS", 2)
+    monkeypatch.setattr(net, "ALLOWED_PORTS", set(range(1, 65536)))   # the test server runs on a random port
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+
+    def drip():
+        c, _ = srv.accept()
+        c.recv(4096)
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n")
+        for _ in range(20):
+            time.sleep(0.5)
+            try:
+                c.sendall(b"a")
+            except OSError:
+                return
+    threading.Thread(target=drip, daemon=True).start()
+    t = time.time()
+    with pytest.raises(requests.Timeout):
+        net.get(f"http://127.0.0.1:{srv.getsockname()[1]}/", timeout=1)
+    assert time.time() - t < 5
+    monkeypatch.delenv("ALLOW_PRIVATE_FETCH")
+    importlib.reload(net)
+
+
+def test_one_line_strips_line_tricks():
+    import notify
+    assert notify.one_line("a\r\nb\u2028c\u2029d\x85e\x00f") == "a b c d e f"
+
+
+def test_diagnostics_masks_spellings_and_phone(app_url, env, workdir):
+    con = db(env)
+    con.execute("INSERT INTO mails(uid,sender,subject,kind,flags,seen_at) VALUES"
+                "('dg1','x@shop.de','Hallo Max Mueller, Ihr Gewinn! Rufen Sie 0151-2345 678 an','win','[]',?)",
+                (time.time(),))
+    con.commit()
+    opts = json.loads(Path(env["OPTIONS_PATH"]).read_text())
+    Path(env["OPTIONS_PATH"]).write_text(json.dumps(dict(opts, last_name="Müller", phone="0151 2345678")))
+    try:
+        text = requests.get(app_url + "api/diagnostics", headers={"X-Contest-Assistant": "1"}).text
+    finally:
+        Path(env["OPTIONS_PATH"]).write_text(json.dumps(opts))
+    assert "Mueller" not in text and "2345 678" not in text and "[you]" in text

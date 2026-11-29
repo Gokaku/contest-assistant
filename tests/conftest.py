@@ -119,3 +119,10 @@ def page(browser):
     pg = ctx.new_page()
     yield pg
     ctx.close()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def fake_dkim_dns():
+    sys.path.insert(0, str(APP))
+    import dkimtest
+    dkimtest.install()

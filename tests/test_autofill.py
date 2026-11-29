@@ -14,14 +14,28 @@ APP = Path(__file__).resolve().parent.parent / "contest_assistant" / "app"
 SHOTS = Path(__file__).resolve().parent / "screenshots"
 SHOTS.mkdir(exist_ok=True)
 
+# Tampermonkey API stubs. GM_info says "isolated" (sandboxMode js); the request stub plays the add-on:
+# it answers /ping with the proof for TESTTOKEN, like the real add-on does with its key.
 GM_STUBS = """
-window.__gm = {store:{}, reqs:[]};
+window.__gm = {store:{}, reqs:[], post:200, proofKey:'TESTTOKEN'};
+window.GM_info = {sandboxMode:'js', injectInto:'content', script:{version:'test'}};
 window.GM_getValue = (k, d) => (k in __gm.store ? JSON.parse(JSON.stringify(__gm.store[k])) : d);
 window.GM_setValue = (k, v) => { __gm.store[k] = v; };
-window.GM_getTab = cb => cb(JSON.parse(sessionStorage.getItem('__gmtab') || '{}'));
+window.GM_getTab = cb => setTimeout(() => cb(JSON.parse(sessionStorage.getItem('__gmtab') || '{}')), 5);
 window.GM_saveTab = t => sessionStorage.setItem('__gmtab', JSON.stringify(t));
 window.GM_registerMenuCommand = (n, f) => { window.__gmMenu = f; };
-window.GM_xmlhttpRequest = o => { __gm.reqs.push({url:o.url, data:o.data}); setTimeout(() => o.onload({status:200, responseText:'{"ok":true}'}), 10); };
+window.__b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+window.GM_xmlhttpRequest = o => {
+  __gm.reqs.push({url:o.url, method:o.method, data:o.data, anonymous:o.anonymous});
+  if (o.url.includes('/ping?c=')) {
+    const c = new URL(o.url).searchParams.get('c'), enc = new TextEncoder();
+    crypto.subtle.importKey('raw', enc.encode(__gm.proofKey), {name:'HMAC', hash:'SHA-256'}, false, ['sign'])
+      .then(k => crypto.subtle.sign('HMAC', k, enc.encode('ping:' + c)))
+      .then(b => o.onload({status:200, responseText: JSON.stringify({ok:true, proof: __b64(b)})}));
+    return;
+  }
+  setTimeout(() => o.onload({status:__gm.post, responseText:'{"ok":true}'}), 10);
+};
 """
 
 
@@ -30,23 +44,44 @@ def profile(**kw):
     return dict(PROFILE, **kw)
 
 
-def script(phone=""):
+def script(phone="", **cfg):
     sys.path.insert(0, str(APP))
     import userscript
-    cfg = profile(phone=phone)
-    return userscript.build(cfg, "http://127.0.0.1:1/report", "TESTTOKEN", "127.0.0.1", https_only=False)
+    return userscript.build(profile(phone=phone, **cfg), "http://127.0.0.1:1", "TESTTOKEN", "127.0.0.1",
+                            https_only=False, sign_key="TESTSIGN")
 
 
-def sig(gid, host, token="TESTTOKEN"):
+def b64(raw):
     import base64
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def sig(gid, host, exp, key="TESTSIGN"):
     import hashlib
     import hmac
-    mac = hmac.new(token.encode(), f"{gid}~{host}".encode(), hashlib.sha256).digest()[:12]
-    return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+    return b64(hmac.new(key.encode(), f"{gid}~{host}~{exp}".encode(), hashlib.sha256).digest()[:12])
 
 
-def mark(gid, host="127.0.0.1"):
-    return f"#ca={gid}~{host}~{sig(gid, host)}"
+def mark(gid, host="127.0.0.1", exp=None, key="TESTSIGN"):
+    exp = int(time.time()) + 3600 if exp is None else exp
+    return f"#ca={gid}~{host}~{exp}~{sig(gid, host, exp, key)}"
+
+
+def signed_report(token, reports, ts=None, nonce=None, payload=None):
+    """What the script posts: the reports, signed with the key – the key itself is not in it."""
+    import hashlib
+    import hmac
+    import secrets
+    payload = json.dumps(reports) if payload is None else payload
+    ts = int(time.time() * 1000) if ts is None else ts
+    nonce = nonce or secrets.token_urlsafe(16)
+    mac = b64(hmac.new(token.encode(), f"{ts}.{nonce}.{payload}".encode(), hashlib.sha256).digest())
+    return {"payload": payload, "ts": ts, "nonce": nonce, "mac": mac}
+
+
+def real_token(app_url, env):
+    requests.get(app_url + "api/userscript.user.js?host=127.0.0.1", timeout=10)
+    return json.loads(db(env).execute("SELECT value FROM settings WHERE key='report_token'").fetchone()[0])
 
 
 def db(env):
@@ -67,13 +102,21 @@ def tm_page(browser):
     ctx.close()
 
 
+def bar(pg):
+    return pg.locator("#contest-assistant-bar")
+
+
 def test_fills_only_visible_fields_and_reports_on_submit(tm_page, app_url, site, env, report_port):
     gid = add(app_url, site, "form.html")
     tm_page.goto(f"{site}/form.html{mark(gid)}")
-    expect(tm_page.locator("#contest-assistant-bar")).to_contain_text("fields filled")
+    expect(bar(tm_page)).to_contain_text("Filled: first name, last name, email")
     assert "#ca=" not in tm_page.url                                     # marker removed right away
     v = tm_page.input_value
     assert v("#fn") == "Max" and v("[name=lastname]") == "Muster" and v("[name=email]") == "max.gs@example.de"
+    assert v("[name=tel_required]") == ""                               # phone only after you tap
+    tm_page.get_by_role("button", name="Fill address").click()
+    expect(bar(tm_page)).to_contain_text("No empty address fields")      # all address fields here are traps
+    tm_page.get_by_role("button", name="Fill phone & birth date (required fields only)").click()
     assert v("[name=tel_required]") == "0151 2345678"                   # required phone: filled
     assert v("[name=tel_optional]") == ""                               # optional phone: left empty
     for honeypot in ("phone_hidden", "street_hidden", "city_tiny", "zip_transparent", "street_clipped",
@@ -83,25 +126,99 @@ def test_fills_only_visible_fields_and_reports_on_submit(tm_page, app_url, site,
     tm_page.screenshot(path=SHOTS / "10_autofill.png", full_page=True)
 
     tm_page.get_by_role("button", name="Jetzt teilnehmen").click()
-    tm_page.wait_for_function("window.__gm.reqs.length > 0")
-    req = tm_page.evaluate("window.__gm.reqs[0]")
-    body = json.loads(req["data"])
-    assert body["token"] == "TESTTOKEN"
-    assert body["reports"][0]["id"] == gid
-    assert body["reports"][0]["url"].endswith("/form.html") and "#" not in body["reports"][0]["url"]
-    assert set(body["reports"][0]) == {"id", "url", "at"}               # nothing personal in the report
-    expect(tm_page.locator("#contest-assistant-bar")).to_contain_text("Marked as entered")
+    tm_page.wait_for_function("window.__gm.reqs.some(r => r.method === 'POST')")
+    reqs = tm_page.evaluate("window.__gm.reqs")
+    assert reqs[0]["url"].startswith("http://127.0.0.1:1/ping?c=") and reqs[0]["anonymous"]   # proof first
+    post = next(r for r in reqs if r["method"] == "POST")
+    assert post["url"] == "http://127.0.0.1:1/report"
+    body = json.loads(post["data"])
+    assert set(body) == {"payload", "ts", "nonce", "mac"}
+    assert "TESTTOKEN" not in post["data"] and "TESTSIGN" not in post["data"]   # keys never leave the phone
+    reports = json.loads(body["payload"])
+    assert reports[0]["id"] == gid
+    assert reports[0]["url"].endswith("/form.html") and "#" not in reports[0]["url"]
+    assert set(reports[0]) == {"id", "url", "at"}                       # nothing personal in the report
+    assert body["mac"] == signed_report("TESTTOKEN", None, body["ts"], body["nonce"], body["payload"])["mac"]
+    expect(bar(tm_page)).to_contain_text("Marked as entered")
 
-    # the add-on accepts it with its real key
-    token = db(env).execute("SELECT value FROM settings WHERE key='report_token'").fetchone()
-    token = json.loads(token[0]) if token else requests.get(app_url + "api/status").json() and None
-    if token is None:
-        requests.get(app_url + "api/userscript.user.js?host=127.0.0.1")
-        token = json.loads(db(env).execute("SELECT value FROM settings WHERE key='report_token'").fetchone()[0])
-    r = requests.post(f"http://127.0.0.1:{report_port}/report", json=dict(body, token=token), timeout=10)
+    # the add-on accepts the same reports signed with its real key, exactly once
+    signed = signed_report(real_token(app_url, env), reports)
+    r = requests.post(f"http://127.0.0.1:{report_port}/report", json=signed, timeout=10)
     assert r.json() == {"ok": True, "marked": 1}
+    assert requests.post(f"http://127.0.0.1:{report_port}/report", json=signed, timeout=10).status_code == 409
     st = db(env).execute("SELECT status, entries FROM giveaways WHERE id=?", (gid,)).fetchone()
     assert st == ("entered", 1)
+
+
+def test_address_only_after_tap(tm_page, site):
+    tm_page.goto(f"{site}/address.html{mark(77)}")
+    expect(bar(tm_page)).to_contain_text("Filled:")
+    v = tm_page.input_value
+    assert v("[name=vorname]") == "Max" and v("[name=strasse]") == "" and v("[name=plz]") == ""
+    # a page script "clicking" the button is not you
+    tm_page.evaluate("document.querySelector('#contest-assistant-bar').shadowRoot.querySelector('button').click()")
+    tm_page.wait_for_timeout(300)
+    assert v("[name=strasse]") == ""
+    tm_page.get_by_role("button", name="Fill address").click()
+    assert v("[name=strasse]").startswith("Hauptstraße") and v("[name=plz]") == "12345" and v("[name=ort]") == "Berlin"
+    assert v("[name=geburtsdatum]") == ""
+    tm_page.get_by_role("button", name="Fill phone & birth date (required fields only)").click()
+    assert v("[name=geburtsdatum]") != "" and v("[name=telefon]") == ""
+
+
+def test_no_auto_fill_in_page_mode(browser, site):
+    ctx = browser.new_context()
+    ctx.add_init_script(GM_STUBS.replace("sandboxMode:'js', injectInto:'content'", "sandboxMode:'raw'") + script())
+    pg = ctx.new_page()
+    pg.goto(f"{site}/form.html{mark(3)}")
+    expect(bar(pg)).to_contain_text("page mode")
+    assert pg.input_value("#fn") == ""
+    ctx.close()
+
+
+def test_expired_or_forged_marker(tm_page, site):
+    tm_page.goto(f"{site}/form.html{mark(4, exp=int(time.time()) - 60)}")          # older than 2 hours
+    tm_page.wait_for_timeout(1200)
+    assert tm_page.input_value("#fn") == ""
+    tm_page.goto(f"{site}/form.html{mark(4, key='guessed')}")                       # not signed by the add-on
+    tm_page.wait_for_timeout(1200)
+    assert tm_page.input_value("#fn") == ""
+
+
+def test_page_cannot_forge_trust_via_prototype(browser, site):
+    """The page pollutes Object.prototype before the script runs – it must not get treated as trusted."""
+    ctx = browser.new_context()
+    ctx.add_init_script("Object.prototype.ca = {id: 1, dom: '127.0.0.1', exp: 9999999999};"
+                        "Object.prototype.sandboxMode = 'js';")
+    ctx.add_init_script(GM_STUBS.replace("window.GM_info = {sandboxMode:'js', injectInto:'content', script:{version:'test'}};",
+                                         "window.GM_info = {script:{version:'test'}};") + script())
+    pg = ctx.new_page()
+    pg.goto(f"{site}/form.html")
+    pg.wait_for_timeout(1500)
+    assert pg.input_value("#fn") == ""
+    ctx.close()
+
+
+def test_scripted_submit_is_not_an_entry(tm_page, site):
+    tm_page.goto(f"{site}/form.html{mark(6)}")
+    expect(bar(tm_page)).to_contain_text("Filled:")
+    tm_page.evaluate("document.querySelector('#f button').click(); document.getElementById('f').requestSubmit()")
+    tm_page.wait_for_timeout(800)
+    assert not tm_page.evaluate("window.__gm.reqs.some(r => r.method === 'POST')")
+
+
+def test_no_report_to_an_impostor(browser, site):
+    """Someone else at your home IP (e.g. in a café) can't answer the ping – nothing is sent to them."""
+    ctx = browser.new_context()
+    ctx.add_init_script(GM_STUBS.replace("proofKey:'TESTTOKEN'", "proofKey:'impostor'") + script())
+    pg = ctx.new_page()
+    pg.goto(f"{site}/form.html{mark(8)}")
+    expect(bar(pg)).to_contain_text("Filled:")
+    pg.get_by_role("button", name="Jetzt teilnehmen").click()
+    expect(bar(pg)).to_contain_text("syncs with Contest Assistant")
+    assert not pg.evaluate("window.__gm.reqs.some(r => r.method === 'POST')")
+    assert pg.evaluate("window.__gm.store.queue.length") == 1                     # kept for later
+    ctx.close()
 
 
 def test_nothing_filled_without_marker(tm_page, site):
@@ -121,10 +238,10 @@ def test_opening_button_is_not_a_submit(tm_page, app_url, site, workdir):
         '<html><head><meta charset="utf-8"></head><body><button id="open">Jetzt teilnehmen</button>'
         '<form onsubmit="event.preventDefault()"><input name="vorname" placeholder="Vorname"></form></body></html>')
     tm_page.goto(f"{site}/steps.html{mark(999)}")
-    expect(tm_page.locator("#contest-assistant-bar")).to_contain_text("fields filled")
+    expect(bar(tm_page)).to_contain_text("Filled:")
     tm_page.click("#open")                       # outside the filled form: just opens a step
     tm_page.wait_for_timeout(800)
-    assert tm_page.evaluate("window.__gm.reqs.length") == 0
+    assert not tm_page.evaluate("window.__gm.reqs.some(r => r.method === 'POST')")
 
 
 def test_nothing_filled_on_other_domain(tm_page, site):
@@ -135,10 +252,10 @@ def test_nothing_filled_on_other_domain(tm_page, site):
 
 def test_wrong_key_clears_queue(browser, site):
     ctx = browser.new_context()
-    ctx.add_init_script(GM_STUBS.replace("o.onload({status:200", "o.onload({status:403") + script())
+    ctx.add_init_script(GM_STUBS.replace("post:200", "post:403") + script())
     pg = ctx.new_page()
     pg.goto(f"{site}/form.html{mark(5)}")
-    expect(pg.locator("#contest-assistant-bar")).to_contain_text("fields filled")
+    expect(bar(pg)).to_contain_text("Filled:")
     pg.get_by_role("button", name="Jetzt teilnehmen").click()
     expect(pg.locator("#contest-assistant-bar")).to_contain_text("new key")
     assert pg.evaluate("window.__gm.store.queue.length") == 0
@@ -148,8 +265,9 @@ def test_wrong_key_clears_queue(browser, site):
 def test_https_only_by_default():
     sys.path.insert(0, str(APP))
     import userscript
-    code = userscript.build(profile(), "http://h:8098/report", "T", "h")
+    code = userscript.build(profile(), "http://h:8098", "T", "h", sign_key="S")
     assert "var HTTPS_ONLY=true;" in code and "unsafeWindow" not in code and "@grant        none" not in code
+    assert "@sandbox      JavaScript" in code and "@inject-into  content" in code
 
 
 def test_bookmarklet_skips_hidden_fields(page, site):
@@ -164,23 +282,24 @@ def test_bookmarklet_skips_hidden_fields(page, site):
 
 
 def test_report_rules(app_url, site, env, report_port):
-    requests.get(app_url + "api/userscript.user.js?host=127.0.0.1")
-    token = json.loads(db(env).execute("SELECT value FROM settings WHERE key='report_token'").fetchone()[0])
+    token = real_token(app_url, env)
     url = f"http://127.0.0.1:{report_port}/report"
-    assert requests.post(url, json={"token": "wrong", "reports": []}).status_code == 403
-    assert requests.get(f"http://127.0.0.1:{report_port}/").status_code == 404      # nothing else exposed
-    assert requests.get(app_url.replace("/", "/", 1) + "api/status").ok               # (ingress app unaffected)
+    post = lambda reports, **kw: requests.post(url, json=signed_report(token, reports, **kw), timeout=10)  # noqa: E731
+    assert requests.post(url, json=signed_report("wrong", [])).status_code == 403
+    assert requests.post(url, json={"token": token, "reports": []}).status_code == 403   # old format: key in clear
+    assert post([], ts=int(time.time() * 1000) - 3600_000).status_code == 403           # too old
+    assert requests.get(f"http://127.0.0.1:{report_port}/").status_code == 404           # nothing else exposed
+    ping = requests.get(f"http://127.0.0.1:{report_port}/ping?c=abc").json()
+    assert ping["proof"] == b64(__import__("hmac").new(token.encode(), b"ping:abc", "sha256").digest())
 
     gid = add(app_url, site, "advent.html")
     # an id whose domain doesn't match the page is ignored
-    r = requests.post(url, json={"token": token, "reports": [{"id": gid, "url": "https://other.example/x"}]}).json()
-    assert r["marked"] == 0
-    r = requests.post(url, json={"token": token, "reports": [{"id": True, "url": ""}]}).json()
-    assert r["marked"] == 0
+    assert post([{"id": gid, "url": "https://other.example/x"}]).json()["marked"] == 0
+    assert post([{"id": True, "url": ""}]).json()["marked"] == 0
     day1 = time.time() * 1000 - 86400 * 1000
-    requests.post(url, json={"token": token, "reports": [{"id": gid, "url": f"{site}/advent.html", "at": day1}]})
-    requests.post(url, json={"token": token, "reports": [{"id": gid, "url": f"{site}/advent.html"}]})
-    requests.post(url, json={"token": token, "reports": [{"id": gid, "url": f"{site}/advent.html"}]})  # same day
+    post([{"id": gid, "url": f"{site}/advent.html", "at": day1}])
+    post([{"id": gid, "url": f"{site}/advent.html"}])
+    post([{"id": gid, "url": f"{site}/advent.html"}])  # same day
     assert db(env).execute("SELECT status, entries FROM giveaways WHERE id=?", (gid,)).fetchone() == ("entered", 2)
 
 

@@ -20,18 +20,20 @@ Finds legit giveaways, helps you enter them in seconds and tells you when you've
 **With the auto-fill script (recommended).** Set it up once under **Setup → Auto-fill script**: install Firefox and the Tampermonkey add-on, enter your Home Assistant address, tap **Install script**. Then:
 
 1. Under **New**, tap **Open giveaway** (in that browser).
-2. The form is already filled. Solve the captcha, tick the terms yourself, submit.
+2. Name and email are already filled. If the form asks for your address, tap **Fill address** in the bar at the bottom (and, if it's required, **Fill phone & birth date**). Solve the captcha, tick the terms yourself, submit.
 3. Done: the ticket moves to **Entered** by itself. Away from home, the report is sent once you're back in your home network.
 
 **Without the script:** use the **Fill in** bookmark in a browser, or **My details** in the Home Assistant app, then submit. When you come back, the add-on asks "Did you enter?". Thank-you and confirmation mails also mark the giveaway as entered.
 
 ### What the script will never do
 
-- fill anything on pages you didn't open from the add-on, on other websites, over plain HTTP or on giveaways that failed the legit check
+- fill anything on pages you didn't open from the add-on (or opened more than 2 hours ago), on other websites, over plain HTTP or on giveaways that failed the legit check
+- fill your address, phone or birth date without you tapping the button for it
+- fill anything automatically when Tampermonkey runs it in page mode (a page could tamper with it there)
 - fill hidden, off-screen, tiny or transparent fields (a common trick to collect data)
 - put your phone number into optional fields
 - tick checkboxes, solve captchas or submit for you
-- send anything but the ticket number, the page address without parameters and the time to your add-on
+- send anything but the ticket number, the page address without parameters and the time to your add-on – signed, without the key, and only after your add-on has proven it's really yours
 
 Daily giveaways (and Advent calendars) show up under **Enter again today** each day until they end.
 
@@ -57,8 +59,8 @@ Daily giveaways (and Advent calendars) show up under **Enter again today** each 
 - The add-on never fetches addresses in your home network, and only follows http/https links.
 - The mail server's certificate is checked before your password is sent.
 - The page loads nothing from other servers (the font is bundled), and giveaway sites don't see your Home Assistant address.
-- A win mail only counts as a win if your mail provider confirmed the sender. Everything else is shown with a warning.
-- Only Home Assistant admins can open the add-on.
+- A win mail only counts as a win if it carries a valid DKIM signature from the giveaway's own domain. The add-on checks the signature itself. Everything else is shown with a warning, and the verdict is in the notification title.
+- Only Home Assistant admins can open the add-on. Like every Home Assistant panel it shares its origin with Home Assistant, so only install add-ons and custom cards you trust.
 
 - The page is only reachable through Home Assistant.
 - Your inbox is read-only: nothing is marked as read, moved or deleted.

@@ -6,7 +6,7 @@ import store
 
 
 def _titles(rows, n=3):
-    names = [r["title"][:60] for r in rows[:n]]
+    names = [notify.one_line(r["title"], 60) for r in rows[:n]]
     more = len(rows) - n
     return "\n".join(f"• {t}" for t in names) + (f"\n… and {more} more" if more > 0 else "")
 

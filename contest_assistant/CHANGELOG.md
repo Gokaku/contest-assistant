@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.6.0 – big security review
+
+**Install the auto-fill script again from Setup after updating.** In Tampermonkey the script must run isolated from the page (Firefox does this by default); in page mode it no longer fills anything automatically.
+
+- **Auto-fill in two steps:** name and email are filled automatically. Address, phone and birth date only after you tap "Fill address" in the bar – a dodgy page gets at most your name and your contest address. Only real taps count; a page clicking the button itself does nothing.
+- **Isolation check:** the script asks Tampermonkey for an isolated context and checks it. In page mode a website could tamper with the script, so then it doesn't fill on its own.
+- **Markers expire** after 2 hours and are signed together with their expiry.
+- **Reports no longer carry the key.** The add-on first proves it knows the key, then the script sends a signed report that can only be used once. A device that has your home IP in another network gets nothing.
+- **Real DKIM check:** the add-on verifies each mail's signature itself, with the sender's public key from DNS. The signature must come from the sender's own domain. Headers like Authentication-Results are no longer trusted at all. Signatures that cover only part of the text and mails with two From lines don't count.
+- Unverified mails can no longer change tickets you ignored, or set "not won". A verified mail replaces all unsubscribe links of its sender.
+- Notifications put the verdict ("sender verified" / "NOT verified") in the title; subjects and addresses are forced to one line, so a subject can't fake extra lines.
+- Slow patterns fixed (a crafted mail could block the inbox check for seconds per mail), page text capped, a total time limit per page fetch (also against servers that drip one byte at a time), search and inbox check run in their own threads.
+- Only the web ports 80 and 443 are fetched; LAN addresses hidden in NAT64 addresses are blocked.
+- Registrable domains use the Public Suffix List (shop.co.uk, github.io …).
+- The add-on runs as an unprivileged user. Base image Alpine 3.24. GitHub Actions pinned by commit, read-only permissions; test tools pinned too.
+- Diagnostics also mask umlaut spellings of your name (Müller/Mueller), your phone number in any format and error messages.
+
 ## 1.5.0
 
 - **Built-in sources, on by default:** Supergewinne.de (feed, about 15 new giveaways a day), Gewinnspielverzeichnis.de (directory page) and the mydealz giveaway group. Each can be switched off in Setup, all at once with `builtin_sources`.

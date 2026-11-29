@@ -11,7 +11,7 @@ function safeUrl(u){ return /^https?:\/\//i.test(u || '') ? u : '#'; }
 function openHref(g){
   const url = safeUrl(g.url_final || g.url);
   if(!g.open_sig || url === '#') return url;
-  return url + (url.includes('#') ? '&' : '#') + `ca=${g.id}~${g.open_host}~${g.open_sig}`;
+  return url + (url.includes('#') ? '&' : '#') + `ca=${g.id}~${g.open_host}~${g.open_exp}~${g.open_sig}`;
 }
 
 const today = () => new Date().toISOString().slice(0,10);

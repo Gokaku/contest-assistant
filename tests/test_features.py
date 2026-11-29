@@ -117,7 +117,7 @@ def test_brand_match_through_agency(m):
     # matched by brand, but sent by an agency domain without verification: shown, never auto-marked as won
     assert g["status"] == "entered"
     assert m.store.q("SELECT giveaway_id FROM mails WHERE uid='brand1'", one=True)["giveaway_id"] == gid
-    assert "NOT verified" in m.sent[-1][1]
+    assert "NOT verified" in m.sent[-1][0]
 
 
 def test_ending_soon_reminds_once(m):

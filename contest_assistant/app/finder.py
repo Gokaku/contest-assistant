@@ -11,11 +11,11 @@ from datetime import date
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import feedparser
-import requests
 from bs4 import BeautifulSoup
 
 import net
 import store
+from domains import base_domain
 
 log = logging.getLogger("finder")
 
@@ -34,7 +34,7 @@ GOOD_SIGNS = [
 
 # (pattern, label, penalty) – red flags
 RED_FLAGS = [
-    (r"\d+[,.]\d{2}\s*(€|eur|euro|\$)\s*(/|pro|je|per)\s*(sms|anruf|call|min)", "Paid SMS or calls", 40),
+    (r"\b\d{1,6}[,.]\d{2}\s{0,3}(€|eur|euro|\$)\s{0,3}(/|pro|je|per)\s{0,3}(sms|anruf|call|min)", "Paid SMS or calls", 40),
     (r"teilnahmegeb(ü|ue)hr|entry fee", "Entry fee", 40),
     (r"vorkasse|vorab\s+(zu\s+)?(zahl|überweis)|pay in advance", "Prepayment", 40),
     (r"gewinnspiel-?(service|eintragsdienst|eintragungsdienst)|eintragungsservice|sweepstakes entry service",
@@ -59,7 +59,7 @@ ENDED_RE = re.compile(
 DAILY_RE = re.compile(
     r"täglich\s+(teilnehmen|mitmachen|eine\s+(neue\s+)?chance|neu|gewinnen)"
     r"|jeden\s+tag\s+(teilnehmen|mitmachen|neu|erneut|eine\s+(neue\s+)?chance|gewinnen)"
-    r"|einmal\s+(pro|am|je)\s+tag|(1|ein)\s*x?\s+(pro|am|je)\s+tag"
+    r"|einmal\s{1,3}(pro|am|je)\s{1,3}tag|\b(?:1|ein)\s{0,3}x?\s{1,3}(?:pro|am|je)\s{1,3}tag"
     r"|adventskalender|türchen"
     r"|daily\s+entr(y|ies)|enter\s+(once\s+)?(every\s+day|daily)|once\s+per\s+day",
     re.I,
@@ -145,9 +145,6 @@ SOCIAL = {"facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com",
           "whatsapp.com", "pinterest.com", "linkedin.com", "t.me", "apple.com"}
 
 
-def base_domain(host):
-    parts = (host or "").lower().strip(".").split(".")
-    return ".".join(parts[-2:]) if len(parts) >= 2 else (host or "")
 
 
 def unwrap(link):
@@ -259,9 +256,10 @@ def analyze(url, follow=True):
         res["title"] = soup.title.string.strip()[:200]
     for t in soup(["script", "style", "noscript"]):
         t.decompose()
-    text = soup.get_text(" ", strip=True)
+    # 200k characters are plenty for any giveaway page and keep every regex below fast
+    text = soup.get_text(" ", strip=True)[:200_000]
     low = text.lower()
-    links = " ".join(f"{a.get_text(' ', strip=True)} {a.get('href') or ''}" for a in soup.find_all("a")).lower()
+    links = " ".join(f"{a.get_text(' ', strip=True)} {a.get('href') or ''}" for a in soup.find_all("a")[:2000]).lower()[:200_000]
     hay = f"{low} {links}"
 
     score = 50

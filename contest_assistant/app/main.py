@@ -21,6 +21,7 @@ import notify
 import reminders
 import store
 import userscript
+from domains import base_domain
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("main")
@@ -98,12 +99,13 @@ def scheduler():
         try:
             cfg = config.load()
             now = time.time()
+            # each job in its own thread: a slow site can't hold up the inbox check or the reminders
             if now >= nxt["search"]:
                 nxt["search"] = now + 3600 * float(cfg.get("search_interval_hours", 6))
-                do("search")  # also re-checks running giveaways
+                threading.Thread(target=do, args=("search",), daemon=True).start()   # also re-checks end dates
             if now >= nxt["mail"]:
                 nxt["mail"] = now + 60 * float(cfg.get("mail_interval_minutes", 10))
-                do("mail")
+                threading.Thread(target=do, args=("mail",), daemon=True).start()
             if now >= nxt["prune"]:
                 nxt["prune"] = now + 86400
                 store.prune(cfg.get("mail_days", 14))
@@ -116,12 +118,17 @@ def scheduler():
 
 # --- pages and giveaways -----------------------------------------------------
 
+def b64url(data):
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
 def sign(msg):
     """Signature for the auto-fill marker. Only the add-on and your installed script know the key,
-    so a website can't create a marker that makes the script fill in your details. The key is separate
-    from the report key, which travels over your home network."""
-    mac = hmac.new(store.sign_key().encode(), msg.encode(), hashlib.sha256).digest()[:12]
-    return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+    so a website can't create a marker that makes the script fill in your details."""
+    return b64url(hmac.new(store.sign_key().encode(), msg.encode(), hashlib.sha256).digest()[:12])
+
+
+MARKER_TTL = 2 * 3600
 
 
 def with_open(rows):
@@ -133,7 +140,8 @@ def with_open(rows):
             host = (urlparse(url).hostname or "").lower().rstrip(".")
             host = host[4:] if host.startswith("www.") else host
             if host:
-                g["open_host"], g["open_sig"] = host, sign(f"{g['id']}~{host}")
+                exp = int(time.time()) + MARKER_TTL
+                g["open_host"], g["open_exp"], g["open_sig"] = host, exp, sign(f"{g['id']}~{host}~{exp}")
     return rows
 
 
@@ -397,11 +405,26 @@ def diagnostics():
                                                             "phone", "imap_user", "postal_code", "house_number",
                                                             "birth_date")} - {""}, key=len, reverse=True)
 
+    # also the other spellings of umlauts (Müller / Mueller / Muller) and a phone number in any format
+    swaps = (("ä", "ae", "a"), ("ö", "oe", "o"), ("ü", "ue", "u"), ("ß", "ss", "s"))
+    variants = set()
+    for v in mine:
+        forms = {v.lower()}
+        for group in swaps:
+            forms |= {f.replace(group[0], alt) for f in forms for alt in group[1:]}
+            forms |= {f.replace(alt, group[0]) for f in forms for alt in group[1:2]}
+        variants |= {f for f in forms if len(f) >= 3}
+    variants = sorted(variants, key=len, reverse=True)
+    phone = re.sub(r"\D", "", str(cfg.get("phone") or ""))
+    phone_rx = re.compile(r"[\d\s()/+.-]{6,}") if len(phone) >= 6 else None
+    tail = phone[-6:]
+
     def mask(text):
         text = str(text or "")
-        for v in mine:
-            if len(v) >= 3:
-                text = re.sub(re.escape(v), "[you]", text, flags=re.I)
+        for v in variants:
+            text = re.sub(re.escape(v), "[you]", text, flags=re.I)
+        if phone_rx:
+            text = phone_rx.sub(lambda m: "[you]" if tail in re.sub(r"\D", "", m.group(0)) else m.group(0), text)
         return text
 
     for m in mails:
@@ -412,7 +435,7 @@ def diagnostics():
         g["title"] = mask(g["title"])
     senders = store.q("SELECT domain, mails, one_click, verified, status, giveaway_id IS NOT NULL AS linked FROM senders")
     out = {"version": userscript.VERSION, "created": time.strftime("%Y-%m-%d %H:%M"),
-           "state": {k: {"error": v["error"], "result": v["result"]} for k, v in STATE.items()},
+           "state": {k: {"error": mask(v["error"]), "result": mask(v["result"])} for k, v in STATE.items()},
            "giveaways": gws, "mails": mails, "newsletters": senders}
     return (json.dumps(out, ensure_ascii=False, indent=1), 200,
             {"Content-Type": "application/json; charset=utf-8",
@@ -453,9 +476,7 @@ def _rate_limited(ip, limit=30, window=60):
     return len(dq) > limit
 
 
-def _base(host):
-    parts = (host or "").lower().strip(".").split(".")
-    return ".".join(parts[-2:]) if len(parts) >= 2 else (host or "")
+_base = base_domain
 
 
 def apply_report(r):
@@ -481,18 +502,46 @@ def apply_report(r):
     return None
 
 
+_seen_nonces = {}
+
+
+def _fresh_nonce(n, ts):
+    """Each signed report can only be used once (protection against replaying a recorded report)."""
+    now = time.time()
+    for k in [k for k, t in _seen_nonces.items() if t < now - 1200]:
+        _seen_nonces.pop(k, None)
+    if n in _seen_nonces or len(_seen_nonces) > 5000:
+        return False
+    _seen_nonces[n] = ts
+    return True
+
+
 @report_app.post("/report")
 def receive_report():
+    """Reports are signed by the script (HMAC over time, one-time number and content). The key itself is
+    never sent, so someone listening on the Wi-Fi can't use it to send their own reports."""
     ip = request.remote_addr or "?"
     if _rate_limited(ip):
         return jsonify({"ok": False}), 429
     if (request.content_length or 0) > 64 * 1024:
         return jsonify({"ok": False}), 413
     data = request.get_json(silent=True) or {}
-    token = str(data.get("token") or "")
-    if not hmac.compare_digest(token.encode(), store.report_token().encode()):
+    payload, nonce, mac = str(data.get("payload") or ""), str(data.get("nonce") or ""), str(data.get("mac") or "")
+    ts = data.get("ts")
+    if not isinstance(ts, int) or isinstance(ts, bool) or abs(time.time() * 1000 - ts) > 10 * 60 * 1000:
         return jsonify({"ok": False}), 403
-    reports = data.get("reports") if isinstance(data.get("reports"), list) else []
+    expected = b64url(hmac.new(store.report_token().encode(), f"{ts}.{nonce}.{payload}".encode(),
+                               hashlib.sha256).digest())
+    if not (nonce and hmac.compare_digest(mac.encode(), expected.encode())):
+        return jsonify({"ok": False}), 403
+    if not _fresh_nonce(nonce, ts / 1000):
+        return jsonify({"ok": False}), 409
+    try:
+        reports = json.loads(payload)
+    except ValueError:
+        return jsonify({"ok": False}), 400
+    if not isinstance(reports, list):
+        reports = []
     marked = [gid for gid in (apply_report(r) for r in reports[:50] if isinstance(r, dict)) if gid]
     store.set_setting("last_report_at", time.time())
     notify.update_sensors()
@@ -501,7 +550,14 @@ def receive_report():
 
 @report_app.get("/ping")
 def ping():
-    return jsonify({"ok": True})
+    """Proves to the script that this really is your add-on (it knows the key) before it sends anything."""
+    if _rate_limited(request.remote_addr or "?"):
+        return jsonify({"ok": False}), 429
+    c = request.args.get("c", "")[:64]
+    if not c:
+        return jsonify({"ok": True})
+    proof = b64url(hmac.new(store.report_token().encode(), f"ping:{c}".encode(), hashlib.sha256).digest())
+    return jsonify({"ok": True, "proof": proof})
 
 
 @report_app.errorhandler(404)
@@ -624,7 +680,7 @@ def get_userscript():
         port = 0
     if not userscript.valid_host(host) or not 0 < port < 65536:
         return jsonify({"error": "Enter your Home Assistant address, e.g. 192.168.1.20 or homeassistant.local"}), 400
-    code = userscript.build(config.options(), f"http://{host}:{port}/report", store.report_token(), host.strip("[]"),
+    code = userscript.build(config.options(), f"http://{host}:{port}", store.report_token(), host.strip("[]"),
                             sign_key=store.sign_key())
     # text/plain + nosniff: another website can't load this as a <script> to get at your details or keys
     return code, 200, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"}

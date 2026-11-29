@@ -16,9 +16,9 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-import config
 import notify
 import store
+from domains import base_domain
 
 log = logging.getLogger("mail")
 
@@ -38,7 +38,7 @@ WIN = re.compile(
 # you still have to do something: click a confirmation link (double opt-in)
 CONFIRM = re.compile(
     r"(bitte|jetzt|noch)\s+(\w+\s+){0,3}(bestätig|bestaetig)"
-    r"|bestätigungslink|bestaetigungslink|(klick|tipp)\w*.{0,60}(bestätig|bestaetig|link)"
+    r"|bestätigungslink|bestaetigungslink|(klick|tipp)\w{0,20}.{0,60}(bestätig|bestaetig|link)"
     r"|double.?opt.?in|(please\s+)?confirm\s+(your\s+)?(entry|email|participation|subscription)",
     re.I,
 )
@@ -71,10 +71,6 @@ FREEMAIL = {"gmail.com", "googlemail.com", "outlook.com", "outlook.de", "hotmail
             "gmx.de", "gmx.net", "web.de", "yahoo.com", "yahoo.de", "t-online.de", "aol.com", "icloud.com"}
 
 
-def base_domain(host):
-    host = (host or "").lower().strip(".")
-    parts = host.split(".")
-    return ".".join(parts[-2:]) if len(parts) >= 2 else host
 
 
 def _dh(v):
@@ -109,8 +105,9 @@ def body_text(msg):
     return text, links
 
 
-def classify(sender_addr, subject, text, links):
-    hay = f"{subject}\n{text[:8000]}"
+def classify(sender_addr, subject, text, links, raw=None):
+    """Returns (kind, warning flags, matching giveaway or None, sender verified by DKIM)."""
+    hay = f"{subject[:300]}\n{text[:8000]}"
     kind = "other"
     if LOSE.search(hay):
         kind = "lost"
@@ -127,17 +124,21 @@ def classify(sender_addr, subject, text, links):
             if re.search(pat, hay, re.I):
                 flags.append(label)
                 strong += 1
-        weak = [label for pat, label in WEAK if re.search(pat, hay + " " + " ".join(links), re.I)]
+        weak = [label for pat, label in WEAK if re.search(pat, (hay + " " + " ".join(links))[:20000], re.I)]
         if kind == "win" and base_domain(sender_addr.split("@")[-1]) in FREEMAIL:
             weak.append("Sender uses a free mail address")
         flags += weak
         if kind == "win" and (strong or len(weak) >= 2):
             kind = "suspicious"
 
-    statuses = ("entered", "won", "new", "filtered", "ignored") if kind in ("confirmation", "entry") \
+    verified = sender_verified(raw, sender_addr) if kind != "other" else False
+    if kind == "win" and not verified:
+        flags.append("Sender not verified (no valid DKIM signature from its domain)")
+    # unverified mails may only touch giveaways that are new or entered – never ones you ignored
+    statuses = ("entered", "won", "new", "filtered", "ignored") if kind in ("confirmation", "entry") and verified \
         else ("entered", "won", "new")
     giveaway = match_giveaway(sender_addr, subject, text, links, statuses) if kind != "other" else None
-    return kind, flags, giveaway
+    return kind, flags, giveaway, verified
 
 
 def match_giveaway(sender_addr, subject, text, links, statuses=("entered", "won", "new")):
@@ -166,45 +167,50 @@ def match_giveaway(sender_addr, subject, text, links, statuses=("entered", "won"
     return None
 
 
-AUTH_PASS = re.compile(r"\b(dkim|spf|dmarc)=pass\b[^;]*?(?:header\.d|header\.i|header\.from|smtp\.mailfrom)=@?"
-                       r"(?:[^@\s;]*@)?([a-z0-9.-]+)", re.I)
+# --- sender verification: real DKIM check -------------------------------------------
+# The add-on checks the mail's DKIM signature itself (public key from the sender's DNS). Headers like
+# Authentication-Results are not used: depending on the provider they can be written by the sender.
+DNS_FUNC = globals().get("DNS_FUNC")     # None in the add-on; tests put a fake DNS here (kept across reloads)
 
 
-# who may write Authentication-Results for your inbox, by IMAP server
-PROVIDER_IDS = {
-    "gmail.com": {"google.com", "gmail.com"}, "googlemail.com": {"google.com"},
-    "gmx.net": {"gmx.net", "gmx.de", "gmx.com", "gmx.at", "gmx.ch"}, "web.de": {"web.de"},
-    "outlook.com": {"outlook.com", "hotmail.com", "microsoft.com", "office365.com"},
-    "office365.com": {"outlook.com", "office365.com", "microsoft.com"},
-    "icloud.com": {"icloud.com", "apple.com", "me.com"}, "yahoo.com": {"yahoo.com", "yahoodns.net"},
-}
+def _dns_txt(name, timeout=3):
+    if DNS_FUNC:
+        return DNS_FUNC(name, timeout=timeout)
+    import dns.resolver
+    res = dns.resolver.Resolver()
+    res.lifetime = timeout
+    try:
+        answers = res.resolve(name.decode() if isinstance(name, bytes) else name, "TXT")
+    except Exception:  # noqa: BLE001
+        return None
+    return b"".join(b"".join(r.strings) for r in answers[:1])
 
 
-def provider_ids(imap_server):
-    dom = base_domain(imap_server or "")
-    if dom in ("gmx.de", "gmx.com", "gmx.at", "gmx.ch"):
-        dom = "gmx.net"
-    return PROVIDER_IDS.get(dom, {dom} if dom else set())
-
-
-def sender_verified(msg, addr, imap_server=None):
-    """True if your mail provider confirmed (DKIM, SPF or DMARC pass) that the mail really comes from the
-    sender's domain.
-
-    Only the topmost Authentication-Results header counts, and only if your provider wrote it (its
-    authserv-id, the part before the first ";", belongs to your provider). If the provider adds no such
-    header at all, the topmost one could come from the sender – then nothing counts as verified."""
-    headers = msg.get_all("Authentication-Results") or []
-    if not headers or "@" not in (addr or ""):
+def sender_verified(raw, addr):
+    """True if the mail carries a valid DKIM signature from the sender's own domain (aligned with From).
+    A truncated mail (over 2 MB) can't be verified and counts as unverified."""
+    if not raw or "@" not in (addr or ""):
         return False
-    if imap_server is None:
-        imap_server = config.options().get("imap_server")
-    top = str(headers[0])
-    authserv = top.split(";", 1)[0].strip().split()[0] if top.strip() else ""
-    if base_domain(authserv) not in provider_ids(imap_server):
+    import dkim
+    want = base_domain(addr.rsplit("@", 1)[1])
+    try:
+        d = dkim.DKIM(raw, timeout=3)
+        if sum(1 for h in d.headers if h[0].lower() == b"from") != 1:
+            return False                     # two From lines: which one would the mail app show?
+        sigs = [h for h in d.headers if h[0].lower() == b"dkim-signature"][:3]
+        for i in range(len(sigs)):
+            try:
+                if not d.verify(idx=i, dnsfunc=_dns_txt):
+                    continue
+                if b"l" in (d.signature_fields or {}):
+                    continue                 # signs only the start of the body – anything could be appended
+                if base_domain(d.domain.decode("ascii", "ignore")) == want:
+                    return True
+            except dkim.DKIMException:
+                continue
+    except Exception:  # noqa: BLE001
         return False
-    dom = base_domain(addr.rsplit("@", 1)[1])
-    return any(base_domain(d) == dom for _, d in AUTH_PASS.findall(top))
+    return False
 
 
 def unsubscribe_info(msg):
@@ -236,9 +242,10 @@ def record_sender(name, addr, msg, verified):
         # once a sender is verified, only verified mails may change its unsubscribe links – otherwise a
         # spoofed mail could swap in a tracking link that the add-on would then call for you
         "name=CASE WHEN excluded.verified=1 OR verified=0 THEN COALESCE(excluded.name, name) ELSE name END, "
-        "unsub_url=CASE WHEN excluded.verified=1 OR verified=0 THEN COALESCE(excluded.unsub_url, unsub_url) ELSE unsub_url END, "
-        "unsub_mailto=CASE WHEN excluded.verified=1 OR verified=0 THEN COALESCE(excluded.unsub_mailto, unsub_mailto) "
-        "ELSE unsub_mailto END, "
+        "unsub_url=CASE WHEN excluded.verified=1 THEN excluded.unsub_url "
+        "WHEN verified=0 THEN COALESCE(excluded.unsub_url, unsub_url) ELSE unsub_url END, "
+        "unsub_mailto=CASE WHEN excluded.verified=1 THEN excluded.unsub_mailto "
+        "WHEN verified=0 THEN COALESCE(excluded.unsub_mailto, unsub_mailto) ELSE unsub_mailto END, "
         "one_click=CASE WHEN excluded.verified=1 OR verified=0 THEN excluded.one_click ELSE one_click END, "
         "verified=MAX(verified, excluded.verified), giveaway_id=COALESCE(excluded.giveaway_id, giveaway_id), "
         # still mailing 3 days after you unsubscribed? show that
@@ -246,15 +253,14 @@ def record_sender(name, addr, msg, verified):
         (dom, (name or "")[:100] or None, now, http, mailto, int(one_click), int(verified), gid, now))
 
 
-def handle(key, msg):
+def handle(key, msg, raw=None):
     name, addr = parseaddr(_dh(msg.get("From")))
-    subject = _dh(msg.get("Subject"))
+    subject = _dh(msg.get("Subject"))[:300]
     text, links = body_text(msg)
-    kind, flags, gw = classify(addr or "", subject, text, links)
-    verified = sender_verified(msg, addr)
+    kind, flags, gw, verified = classify(addr or "", subject, text, links, raw=raw)
+    if not verified and kind == "other" and msg.get("List-Unsubscribe"):
+        verified = sender_verified(raw, addr)          # only needed for newsletter one-click
     record_sender(name, addr, msg, verified)
-    if kind == "win" and not verified:
-        flags.append("Sender not verified by your mail provider")
     snippet = re.sub(r"\s+", " ", text)[:300] if kind != "other" else ""
     store.x(
         "INSERT OR IGNORE INTO mails(uid,sender,subject,date,kind,flags,giveaway_id,snippet,seen_at) "
@@ -272,22 +278,24 @@ def handle(key, msg):
     elif gw and kind in ("confirmation", "entry"):
         # a confirmation or thank-you mail proves you entered – no need to tap "Entered" yourself
         store.mark_entered(gw["id"])
-    elif gw and kind == "lost":
+    elif gw and kind == "lost" and verified:
         store.x("UPDATE giveaways SET result='not won', result_at=? WHERE id=? AND result='open'",
                 (time.time(), gw["id"]))
-    if win_ok:
-        match = f"\nGiveaway: {gw['title']} (sender verified)"
-    elif gw:
-        match = f"\nMentions: {gw['title']} – sender NOT verified, check carefully before you reply!"
-    else:
-        match = "\n(Not matched to any of your giveaways – check carefully!)"
+    # text from the mail goes in on one line each, so a subject can't fake extra lines like "(sender verified)";
+    # the verdict is in the title, which the sender can't influence
+    subj, sender = notify.one_line(subject), notify.one_line(addr)
     if kind == "win":
-        notify.send("🎉 Possible win!", f"{subject}\nFrom: {addr}{match}", tag="win")
+        if win_ok:
+            notify.send("🎉 Win – sender verified", f"{subj}\nFrom: {sender}\nGiveaway: {notify.one_line(gw['title'])}",
+                        tag="win")
+        else:
+            notify.send("❓ Possible win – sender NOT verified",
+                        f"{subj}\nFrom: {sender}\nCheck carefully before you reply or click anything.", tag="win")
     elif kind == "suspicious":
-        notify.send("⚠️ Suspicious win mail", f"{subject}\nFrom: {addr}\nWarning signs: {', '.join(flags)}\n"
+        notify.send("⚠️ Probably a scam", f"{subj}\nFrom: {sender}\nWarning signs: {', '.join(flags)}\n"
                     "Don't pay anything and don't share bank details.", tag="suspicious")
     elif kind == "confirmation":
-        notify.send("✉️ Confirm your entry", f"{subject}\nFrom: {addr}\nOpen the confirmation link in the mail, "
+        notify.send("✉️ Confirm your entry", f"{subj}\nFrom: {sender}\nOpen the confirmation link in the mail, "
                     "otherwise your entry often doesn't count.", tag="confirmation")
 
 
@@ -394,7 +402,7 @@ def run(cfg):
                 typ, md = M.uid("fetch", uid, "(BODY.PEEK[]<0.2000000>)")
                 raw = next((p[1] for p in md or [] if isinstance(p, tuple)), None)
                 if raw:
-                    handle(key, email.message_from_bytes(raw))
+                    handle(key, email.message_from_bytes(raw), raw=raw)
                     checked += 1
     finally:
         try:

@@ -110,14 +110,18 @@ def app_mod(workdir, monkeypatch):
 
 def nl(frm, auth=True, one_click=True, unsub="https://news.shop.de/u/abc"):
     m = EmailMessage()
-    if auth:
-        m["Authentication-Results"] = f"mx.gmx.net; dkim=pass header.d={frm.split('@')[1].strip('>')}"
+    m.ca_sign = auth
     m["From"], m["Subject"] = frm, "Unser Newsletter"
     m["List-Unsubscribe"] = f"<mailto:unsub@shop.de?subject=unsubscribe>, <{unsub}>"
     if one_click:
         m["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     m.set_content("Neue Angebote!")
     return m
+
+
+def feed(mailwatch, key, msg):
+    import dkimtest
+    dkimtest.handle(mailwatch, key, msg, sign=msg.ca_sign)
 
 
 H = {"X-Contest-Assistant": "1"}
@@ -127,8 +131,8 @@ def test_one_click_unsubscribe_for_verified_sender(app_mod, monkeypatch):
     main, mailwatch, store = app_mod
     gid = store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,found_at) VALUES"
                   "('https://www.shop.de/gs','https://www.shop.de/gs','Gutschein','www.shop.de','entered',80,1)")
-    mailwatch.handle("n1", nl("Shop <news@shop.de>"))
-    mailwatch.handle("n2", nl("Shop <news@shop.de>"))
+    feed(mailwatch, "n1", nl("Shop <news@shop.de>"))
+    feed(mailwatch, "n2", nl("Shop <news@shop.de>"))
     row = store.q("SELECT * FROM senders WHERE domain='shop.de'", one=True)
     assert row["mails"] == 2 and row["verified"] == 1 and row["one_click"] == 1 and row["giveaway_id"] == gid
     calls = []
@@ -144,7 +148,7 @@ def test_one_click_unsubscribe_for_verified_sender(app_mod, monkeypatch):
 
 def test_unverified_sender_is_never_contacted(app_mod, monkeypatch):
     main, mailwatch, store = app_mod
-    mailwatch.handle("n3", nl("Promo <x@spam-promo.biz>", auth=False))
+    feed(mailwatch, "n3", nl("Promo <x@spam-promo.biz>", auth=False))
     monkeypatch.setattr(main.net, "post", lambda *a, **k: pytest.fail("must not contact unverified senders"))
     c = main.app.test_client()
     r = c.post("/api/senders/spam-promo.biz/unsubscribe", headers=H, environ_base={"REMOTE_ADDR": "172.30.32.2"}).get_json()
@@ -153,16 +157,16 @@ def test_unverified_sender_is_never_contacted(app_mod, monkeypatch):
 
 def test_only_https_or_mailto_unsubscribe_links(app_mod):
     _, mailwatch, store = app_mod
-    mailwatch.handle("n4", nl("A <a@evil-links.de>", unsub="javascript:alert(1)"))
+    feed(mailwatch, "n4", nl("A <a@evil-links.de>", unsub="javascript:alert(1)"))
     row = store.q("SELECT * FROM senders WHERE domain='evil-links.de'", one=True)
     assert row["unsub_url"] is None and row["unsub_mailto"].startswith("mailto:")
 
 
 def test_still_sending_after_unsubscribe(app_mod):
     _, mailwatch, store = app_mod
-    mailwatch.handle("n5", nl("B <b@stubborn.de>"))
+    feed(mailwatch, "n5", nl("B <b@stubborn.de>"))
     store.x("UPDATE senders SET status='unsubscribed', unsubscribed_at=? WHERE domain='stubborn.de'", (time.time() - 5 * 86400,))
-    mailwatch.handle("n6", nl("B <b@stubborn.de>"))
+    feed(mailwatch, "n6", nl("B <b@stubborn.de>"))
     assert store.q("SELECT status FROM senders WHERE domain='stubborn.de'", one=True)["status"] == "still_sending"
 
 
@@ -270,10 +274,25 @@ def test_diagnostics_contain_nothing_personal(app_url, env):
 
 def test_spoofed_mail_cannot_swap_unsubscribe_link(app_mod):
     _, mailwatch, store = app_mod
-    mailwatch.handle("s1", nl("Shop <news@safe-shop.de>", unsub="https://safe-shop.de/u/1"))          # verified
-    mailwatch.handle("s2", nl("Shop <news@safe-shop.de>", auth=False, unsub="https://tracker.example/x"))  # spoofed
+    feed(mailwatch, "s1", nl("Shop <news@safe-shop.de>", unsub="https://safe-shop.de/u/1"))          # verified
+    feed(mailwatch, "s2", nl("Shop <news@safe-shop.de>", auth=False, unsub="https://tracker.example/x"))  # spoofed
     row = store.q("SELECT * FROM senders WHERE domain='safe-shop.de'", one=True)
     assert row["unsub_url"] == "https://safe-shop.de/u/1" and row["mails"] == 2
+
+
+def test_verified_mail_replaces_all_unsubscribe_ways(app_mod):
+    """A spoofed mailto must not survive next to a newer verified https link (finding 12)."""
+    _, mailwatch, store = app_mod
+    m = nl("Laden <news@laden-x.de>", auth=False)
+    del m["List-Unsubscribe"]
+    m["List-Unsubscribe"] = "<mailto:attacker@evil.example>"
+    feed(mailwatch, "s3", m)
+    m2 = nl("Laden <news@laden-x.de>", unsub="https://laden-x.de/u/1")
+    del m2["List-Unsubscribe"]
+    m2["List-Unsubscribe"] = "<https://laden-x.de/u/1>"
+    feed(mailwatch, "s4", m2)
+    row = store.q("SELECT * FROM senders WHERE domain='laden-x.de'", one=True)
+    assert row["verified"] == 1 and row["unsub_url"] == "https://laden-x.de/u/1" and row["unsub_mailto"] is None
 
 
 def test_privacy_prefers_own_domain(monkeypatch):

@@ -26,6 +26,12 @@ def _post(path, payload):
         log.warning("HA API %s failed: %s", path, e)
 
 
+def one_line(text, limit=200):
+    """Text from strangers (mail subjects, page titles) on a single line: no line breaks or control
+    characters, so it can't fake extra lines in a notification."""
+    return re.sub(r"[\x00-\x1f\x7f\u0085\u2028\u2029]+", " ", str(text or "")).strip()[:limit]
+
+
 def plain(text):
     """Mail subjects and page titles come from strangers. Home Assistant renders notifications as Markdown,
     so a subject like ![](https://tracker) would load a tracking image or show a fake link in your dashboard.

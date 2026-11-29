@@ -86,7 +86,11 @@ _conn = None
 
 def _db():
     global _conn
-    if _conn is None:
+    if _conn is not None:
+        return _conn
+    with _lock:                     # two threads must not both open the database on start
+        if _conn is not None:
+            return _conn
         _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
@@ -216,7 +220,7 @@ def _secret(name, reset=False):
 
 
 def report_token(reset=False):
-    """Key the script sends with entry reports (over your home network)."""
+    """Key that signs entry reports (HMAC). The script never sends it, it only proves it knows it."""
     return _secret("report_token", reset)
 
 

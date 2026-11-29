@@ -85,7 +85,7 @@ def test_mail_classification(mods, frm, subj, body, kind):
     _, _, mailwatch, _ = mods
     from email.utils import parseaddr
     text, links = mailwatch.body_text(mk(frm, subj, body))
-    k, flags, _ = mailwatch.classify(parseaddr(frm)[1], subj, text, links)
+    k, flags, _, _ = mailwatch.classify(parseaddr(frm)[1], subj, text, links)
     assert k == kind, flags
 
 
@@ -95,7 +95,7 @@ def test_win_mail_sets_status(mods):
                   "VALUES('https://www.musterfirma.de/gs','https://www.musterfirma.de/gs','E-Bike','www.musterfirma.de',"
                   "'entered',90,1,1)")
     msg = mk("Musterfirma <gewinnspiel@musterfirma.de>", "Sie haben gewonnen!", "Glückwunsch, Sie haben gewonnen.")
-    msg["Authentication-Results"] = "mx.gmx.net; dkim=pass header.d=musterfirma.de"
-    mailwatch.handle("u1", msg)
+    import dkimtest
+    dkimtest.handle(mailwatch, "u1", msg)                     # real DKIM signature from musterfirma.de
     g = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
     assert g["status"] == "won" and g["result"] == "win reported"

@@ -1,0 +1,13 @@
+<html><head><meta charset="utf-8"><title>Fahrrad gewinnen – Beispiel GmbH</title></head><body>
+<h1>Gewinnspiel</h1><p>Teilnahmeschluss: 31.12.2026</p>
+<form id="f" onsubmit="event.preventDefault(); document.getElementById('done').textContent='sent'">
+  <input name="vorname" placeholder="Vorname">
+  <input name="nachname" placeholder="Nachname">
+  <input type="email" name="email" placeholder="E-Mail">
+  <input name="strasse" placeholder="Straße">
+  <input name="plz" placeholder="PLZ">
+  <input name="ort" placeholder="Ort">
+  <input name="geburtsdatum" placeholder="Geburtsdatum *" required>
+  <input name="telefon" placeholder="Telefon (optional)">
+  <button type="submit">Jetzt teilnehmen</button>
+</form><p id="done"></p></body></html>
