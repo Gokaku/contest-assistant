@@ -9,6 +9,7 @@
 - Recognize purchase requirements phrased as a denial of entry without purchase. Recover verified entry forms when an earlier Instagram link was filtered.
 - Read common German and English euro formats, retain source results after expiration, and complete campaign-link migration atomically.
 - Resolve mail and Autofill reports by campaign when a retailer has several giveaways. Check that one-click unsubscribe instructions are signed, and let users confirm browser-based unsubscriptions.
+- Make the bundled app readable by its unprivileged user, including builds from checkouts with restrictive file permissions.
 
 ## 1.6.7
 
