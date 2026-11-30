@@ -164,9 +164,11 @@ def test_mydealz_rss_rechecks_old_filtered_ticket_without_opening_thread(fin, mo
     thread = "https://www.mydealz.de/diskussion/grafikkarte-gewinnspiel-123"
     purchase = "https://shop.example/gewinnspiel"
     real = "https://another-shop.example/gewinnspiel"
-    feed = f"""<rss version="2.0"><channel><title>mydealz</title><item>
+    feed = f"""<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+      <channel><title>mydealz</title><item>
       <title>Grafikkarte gewinnen</title><link>{thread}</link>
-      <description><![CDATA[<a href="{purchase}">Zum Deal</a> <a href="{real}">{real}</a>]]></description>
+      <description><![CDATA[<a href="{purchase}">Zum Deal</a>]]></description>
+      <content:encoded><![CDATA[<a href="{real}">{real}</a>]]></content:encoded>
       </item></channel></rss>"""
     seen = mock_pages(finder, monkeypatch, {
         rss: (200, feed), thread: (403, "Bot check"), purchase: (200, giveaway("Ein Kauf ist erforderlich.")),
@@ -185,10 +187,13 @@ def test_mydealz_rss_rechecks_old_filtered_ticket_without_opening_thread(fin, mo
 
 @pytest.mark.parametrize("host, fields, copy, legal, flag", [
     ("store.example", '<input name="telefon" type="tel" required>', "", "", "Phone number required to enter"),
+    ("store.example", '<input name="field4" autocomplete="tel-national" required>', "", "", "Phone number required to enter"),
     ("store.example", '<label for="plz">Postleitzahl *</label><input id="plz">', "", "", "Postal address required to enter"),
     ("store.example", '<input name="telefon" type="tel" placeholder="Optional">', "",
      "Im Gewinnfall ist für den Versand eine Anschrift anzugeben.", None),
     ("store.example", "", "", "Für die Teilnahme ist eine Postanschrift anzugeben.", "Postal address required to enter"),
+    ("store.example", "", "", "Für die Teilnahme ist eine Anschrift zur Benachrichtigung der Gewinner anzugeben.",
+     "Postal address required to enter"),
     ("store.example", "", "Der Kauf ist nicht erforderlich.", "Keine Teilnahmegebühr. Ein Kauf ist keine Voraussetzung.", None),
     ("store.example", "", "Teilnahme kostenlos.", "Lade deinen Kassenbon hoch.", "Purchase required before entry"),
     ("store.example", '<input type="file" name="kassenbon" required>', "", "", "Purchase required before entry"),
@@ -230,13 +235,79 @@ def test_recheck_filters_existing_ticket_when_address_becomes_required(fin, monk
     assert ticket["status"] == "filtered" and finder.rules.ADDRESS in ticket["flags"]
 
 
-def test_unreadable_linked_rules_filter_automatic_result(fin, monkeypatch):
+@pytest.mark.parametrize("target, rules_page", [
+    ("/regeln", (403, "Login")),
+    ("/regeln", (200, "Teilnahmebedingungen. Bitte melden Sie sich an.")),
+    ("https://external.example/gewinnspielbedingungen", (200, "Teilnahme erst nach Kauf.")),
+    ("#regeln", (404, "")),
+])
+def test_unreadable_linked_rules_filter_automatic_result(fin, monkeypatch, target, rules_page):
     finder, store = fin
     url = "https://shop.example/gewinnspiel"
-    mock_pages(finder, monkeypatch, {url: (200, giveaway()), "https://shop.example/regeln": (403, "Login")})
+    seen = mock_pages(finder, monkeypatch, {
+        url: (200, giveaway(terms=target)), "https://shop.example/regeln": rules_page,
+    })
     gid, new = finder.add(url, source="feed.example", cfg={"min_score": 0})
     assert not new and finder.rules.NOT_CONFIRMED in store.q(
         "SELECT flags FROM giveaways WHERE id=?", (gid,), one=True)["flags"]
+    if target.startswith("https://external."):
+        assert target not in seen
+
+
+def test_rules_at_page_fragment_are_readable(fin, monkeypatch):
+    finder, _ = fin
+    url = "https://shop.example/gewinnspiel"
+    page = giveaway(terms="#regeln").replace(
+        "</main>", '<section id="regeln"><h2>Teilnahmebedingungen</h2>Teilnahme ab 18 Jahren.</section></main>',
+    )
+    seen = mock_pages(finder, monkeypatch, {url: (200, page)})
+    assert finder.add(url, source="feed.example")[1]
+    assert seen == [url]
+
+
+def test_recheck_keeps_landing_page_and_filters_new_purchase_requirement(fin, monkeypatch):
+    finder, store = fin
+    landing = "https://www.alternate.de/aktion"
+    entry = "https://www.alternate.de/teilnahme"
+    promo = """<meta charset='utf-8'><title>SSD Gewinnspiel</title>
+        <main><p>Teilnahmeschluss: 31.12.2099.</p><a href="/teilnahme">Jetzt teilnehmen</a></main>"""
+    pages = {landing: (200, promo), entry: (200, giveaway())}
+    mock_pages(finder, monkeypatch, pages)
+    monkeypatch.setattr(finder.time, "sleep", lambda _: None)
+    gid, new = finder.add(landing, source="feed.example")
+    ticket = store.q("SELECT url_final, organizer_url FROM giveaways WHERE id=?", (gid,), one=True)
+    assert new and ticket == {"url_final": entry, "organizer_url": landing}
+    pages[entry] = (200, giveaway(fields='<input name="kassenbon" type="file" required>'))
+    finder.recheck(max_age_h=0)
+    ticket = store.q("SELECT status, flags FROM giveaways WHERE id=?", (gid,), one=True)
+    assert ticket["status"] == "filtered" and finder.rules.PURCHASE in ticket["flags"]
+
+
+def test_entry_form_does_not_override_unreadable_landing_page_rules(fin, monkeypatch):
+    finder, store = fin
+    landing = "https://www.alternate.de/aktion"
+    entry = "https://www.alternate.de/teilnahme"
+    promo = """<meta charset='utf-8'><title>SSD Gewinnspiel</title>
+        <main><p>Teilnahmeschluss: 31.12.2099.</p><a href="/teilnahme">Jetzt teilnehmen</a>
+        <a href="https://external.example/gewinnspielbedingungen">Teilnahmebedingungen</a></main>"""
+    mock_pages(finder, monkeypatch, {landing: (200, promo), entry: (200, giveaway())})
+    gid, new = finder.add(landing, source="feed.example")
+    assert not new and finder.rules.NOT_CONFIRMED in store.q(
+        "SELECT flags FROM giveaways WHERE id=?", (gid,), one=True)["flags"]
+
+
+def test_externally_hosted_form_inherits_purchase_requirement(fin, monkeypatch):
+    finder, store = fin
+    landing = "https://www.alternate.de/aktion"
+    entry = "https://contest.example/teilnahme"
+    promo = f"""<meta charset='utf-8'><title>SSD Gewinnspiel</title>
+        <main><p>Teilnahmeschluss: 31.12.2099. Teilnahme nur mit einem Kauf.</p>
+        <a href="{entry}">Jetzt teilnehmen</a></main>"""
+    mock_pages(finder, monkeypatch, {landing: (200, promo), entry: (200, giveaway())})
+    gid, new = finder.add(landing, source="feed.example")
+    ticket = store.q("SELECT status, url_final, flags FROM giveaways WHERE id=?", (gid,), one=True)
+    assert not new and ticket["status"] == "filtered" and ticket["url_final"] == entry
+    assert finder.rules.PURCHASE in ticket["flags"]
 
 
 def test_instagram_post_needs_public_caption_or_official_rules(fin, monkeypatch):

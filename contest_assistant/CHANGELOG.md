@@ -4,6 +4,7 @@
 
 - Search official ALTERNATE, MediaMarkt and Caseking sources and Hardwareluxx giveaways. Prioritize hardware prizes and resolve organizer links from mydealz RSS descriptions, including older filtered tips that are still in the feed.
 - Check entry forms and linked rules for mandatory purchases, postal addresses and phone numbers. The address and phone exception is limited to known retailer sites. Filter `.gratis` domains and recheck tickets on the New list.
+- Recheck separate entry forms alongside their campaign pages. Linked rules must be readable for an automatically discovered giveaway to appear on the New list.
 - Open verifiable Instagram giveaways directly at the post for manual entry.
 
 ## 1.6.6

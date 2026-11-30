@@ -78,7 +78,7 @@ MIGRATIONS = [
     ("prize_value", "REAL"),               # in €
     ("received_at", "REAL"),               # prize arrived
     ("answer", "TEXT"),                    # quiz answer hint from a directory
-    ("organizer_url", "TEXT"),             # official campaign corroborating an Instagram post
+    ("organizer_url", "TEXT"),             # campaign landing page for rechecking requirements and entry links
     ("discovery_version", "INTEGER NOT NULL DEFAULT 0"),
 ]
 

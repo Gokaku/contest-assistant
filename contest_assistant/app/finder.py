@@ -162,7 +162,11 @@ INSTAGRAM_POST = re.compile(r"/(?:p|reels?|tv)/([A-Za-z0-9_-]+)/?")
 INSTAGRAM_CAPTION = re.compile(r'^[^\n]*?\s-\s([\w.]+)\s+on\s+[^:]+:\s*["“](.+)', re.S)
 TERMS_LINK = re.compile(r"teilnahmebedingungen|gewinnspielbedingungen|teilnahmebestimmungen|"
                         r"official rules|sweepstakes rules|contest rules|terms and conditions", re.I)
-HARD_FLAGS = {DIRECTORY_FLAG, rules.PURCHASE, rules.ADDRESS, rules.PHONE, rules.RISKY_DOMAIN,
+RULES_TEXT = re.compile(r"teilnahmeberechtigt|teilnahme\s+(?:ab|ist|erfolgt|nur|kostenlos)|rechtsweg|"
+                        r"teilnahmeschluss|teilnahmegebühr|im gewinnfall|"
+                        r"eligibility|entrants must|entry period|no purchase necessary", re.I)
+ENTRY_REQUIREMENTS = {rules.PURCHASE, rules.ADDRESS, rules.PHONE}
+HARD_FLAGS = {DIRECTORY_FLAG, *ENTRY_REQUIREMENTS, rules.RISKY_DOMAIN,
               rules.INSTAGRAM_UNVERIFIED, *(label for _, label, pts in RED_FLAGS if pts >= 25)}
 DISCOVERY_VERSION = 1
 
@@ -269,21 +273,27 @@ def _page_content(soup):
 
 
 def _linked_terms(content, url):
-    """Read up to two campaign rules pages on the organizer's site."""
+    """Find readable rules in fragments and on up to two pages of the organizer's site."""
     domain = base_domain(urlparse(url).hostname)
-    targets = []
+    targets, texts = [], []
+    has_link = False
     for a in content.find_all("a", href=True):
         if not TERMS_LINK.search(a.get_text(" ", strip=True) + " " + a["href"]):
             continue
+        has_link = True
         try:
-            target = urljoin(url, a["href"]).split("#")[0]
+            target, _, fragment = urljoin(url, a["href"]).partition("#")
             if not net.is_http(target) or base_domain(urlparse(target).hostname) != domain:
                 continue
         except ValueError:
             continue
-        if target != url.split("#")[0] and target not in targets:
+        if target == url.split("#")[0]:
+            section = content.find(id=fragment) if fragment else None
+            text = section.get_text(" ", strip=True)[:50_000] if section else ""
+            if RULES_TEXT.search(text) or any(rules.text_requirements(text)):
+                texts.append(text)
+        elif target not in targets:
             targets.append(target)
-    texts = []
     for target in targets[:2]:
         try:
             r = net.get(target, headers=HEADERS, timeout=8, max_bytes=600_000)
@@ -292,9 +302,19 @@ def _linked_terms(content, url):
             log.debug("Contest rules unavailable: %s", type(e).__name__)
             continue
         if base_domain(urlparse(r.url).hostname) == domain and not r.headers.get("Content-Type", "").startswith("application/pdf"):
-            content = _page_content(BeautifulSoup(r.content, "html.parser"))
-            texts.append(content.get_text(" ", strip=True)[:50_000])
-    return [text for text in texts if text], bool(targets)
+            page = _page_content(BeautifulSoup(r.content, "html.parser"))
+            text = page.get_text(" ", strip=True)[:50_000]
+            if RULES_TEXT.search(text) or any(rules.text_requirements(text)):
+                texts.append(text)
+    if has_link and not texts:
+        for heading in content.select("h2, h3, h4, summary"):
+            if not TERMS_LINK.search(heading.get_text(" ", strip=True)):
+                continue
+            section = heading.parent if heading.name == "summary" else heading.find_next_sibling()
+            text = section.get_text(" ", strip=True)[:50_000] if section else ""
+            if RULES_TEXT.search(text) or any(rules.text_requirements(text)):
+                texts.append(text)
+    return texts, has_link
 
 
 def _describe(res, text, terms):
@@ -412,10 +432,9 @@ def _inspect_page(res, content, legal_links):
         score += 5
     # Short participation instructions alone are common on shopping and directory pages.
     # An unrendered form on a smaller site does not establish which details it collects.
-    terms_readable = not has_linked_terms or bool(terms) or any(
-        TERMS_LINK.search(heading.get_text(" ", strip=True))
-        for heading in content.select("h2, h3, h4, summary")
-    )
+    terms_readable = not has_linked_terms or bool(terms)
+    if not terms_readable:
+        res["flags"].append(rules.NOT_CONFIRMED)
     res["confirmed"] = campaign and terms_readable and res["active"] != "unknown" and (
         (has_form and {"Imprint", "Terms and conditions"} <= set(res["good"])) or
         (official and bool(rules.ENTRY_STEPS.search(text)) and bool(res["ends"]))
@@ -452,7 +471,7 @@ def _analyze(url, suggested, follow, seen, organizer=None):
         if not rejected and _useful_rejection(inner):
             rejected = inner
     if url in seen or len(seen) >= 6:
-        return res
+        return rejected or res
     seen.add(url)
     domain = base_domain(res["domain"])
     if rules.risky_domain(res["domain"]):
@@ -501,6 +520,7 @@ def _analyze(url, suggested, follow, seen, organizer=None):
     res["flags"].clear()
     has_form, social_entry = _inspect_page(res, content, legal_links)
 
+    restricted_entry = None
     if follow and not has_form and res["active"] != "ended":
         here = base_domain(res["domain"])
         community = here == MYDEALZ
@@ -513,16 +533,27 @@ def _analyze(url, suggested, follow, seen, organizer=None):
             if social_entry and instagram_post(target):
                 context = dict(res, confirmed=True)
             inner = _analyze(target, (), follow - 1, seen, context)
-            if here not in DIRECTORIES and base_domain(inner["domain"]) == here:
-                inner["flags"].extend(flag for flag in res["flags"]
-                                      if flag in HARD_FLAGS and flag not in inner["flags"])
+            if here not in DIRECTORIES:
+                same_site = base_domain(inner["domain"]) == here
+                inherited = HARD_FLAGS if same_site else ENTRY_REQUIREMENTS
+                requirements = res["flags"]
+                if not rules.established(inner["url_final"]):
+                    requirements = [*requirements, *(flag for flag in res["good"] if flag in ENTRY_REQUIREMENTS)]
+                inner["flags"].extend(flag for flag in requirements
+                                      if flag in inherited and flag not in inner["flags"])
+                if rules.NOT_CONFIRMED in res["flags"]:
+                    inner["confirmed"] = False
+                if inner["url_final"] != res["url_final"]:
+                    inner["organizer_url"] = res["url_final"]
+                if not restricted_entry and set(inner["flags"]) & ENTRY_REQUIREMENTS:
+                    restricted_entry = inner
             inner["via"] = r.url
             inner["answer"] = res["answer"] or inner["answer"]
             if _usable(inner):
                 return inner
             if not rejected and _useful_rejection(inner):
                 rejected = inner
-    return res if _usable(res) else rejected or res
+    return restricted_entry or (res if _usable(res) else rejected or res)
 
 
 def analyze(url, follow=True, suggested=()):
@@ -803,14 +834,17 @@ def read_source(url):
         entries = []
         for item in parsed.entries[:50]:
             link = item.get("link")
-            if not link:
+            try:
+                if not net.is_http(link):
+                    continue
+            except ValueError:
                 continue
             title = BeautifulSoup(item.get("title", ""), "html.parser").get_text(" ", strip=True)
             if source.get("contest_posts") and not rules.CONTEST.search(title):
                 continue
             suggested = ()
             if source.get("key") == "mydealz":
-                body = item.get("summary") or " ".join(part["value"] for part in item.get("content", []))
+                body = " ".join([item.get("summary") or "", *(part["value"] for part in item.get("content", []))])
                 description = BeautifulSoup(body, "html.parser")
                 suggested = tuple(_candidate_links(description, link, community=True))
             entries.append(SourceEntry(link, title, suggested=suggested))

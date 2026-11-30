@@ -61,7 +61,11 @@ TERMS_ADDRESS = (r"\b(?:anschrift|postanschrift|(?:versand|liefer|wohn|post)adre
 TERMS_PHONE = r"\b(?:telefon(?:nummer)?|handynummer|mobilnummer|phone number)\b"
 ENTRY_DETAILS = r"(?:teilnahme|teilnahmeformular|anmeldung|registrierung|to enter|entry form)"
 REQUIRED = r"(?:pflicht|erforderlich|notwendig|voraussetzung|required|mandatory|anzugeben|angeben|einzugeben|eingeben|ausfüllen|eintragen|provide)"
-AFTER_WIN = re.compile(r"gewinnfall|gewinner\w*|versand (?:des|der) gewinn|prize delivery|if (?:you|they) win", re.I)
+AFTER_WIN = re.compile(
+    r"im gewinnfall|im falle eines gewinns|(?:nur|ausschließlich) (?:die )?gewinner"
+    r"|gewinner\w*\s+(?:müssen|werden (?:gebeten|aufgefordert))|nach (?:der )?gewinnbenachrichtigung"
+    r"|if (?:you|they) win|winners? (?:must|will be asked)", re.I,
+)
 
 CONTEST = re.compile(r"gewinnspiel|verlosung|adventskalender|giveaway|sweepstakes|prize draw|zu gewinnen", re.I)
 ENTRY_STEPS = re.compile(
@@ -121,7 +125,8 @@ def form_requirements(content):
             if not required or kind == "email":
                 continue
             purchase |= bool(PURCHASE_FIELD.search(f"{name} {label}"))
-            phone |= kind == "tel" or "tel" in autocomplete.split() or bool(PHONE_RE.search(f"{name} {label}"))
+            phone |= (kind == "tel" or any(part == "tel" or part.startswith("tel-") for part in autocomplete.split()) or
+                      bool(PHONE_RE.search(f"{name} {label}")))
             if not re.search(r"e[ -]?mail|\bmail\b", f"{name} {label}", re.I):
                 address |= bool(ADDRESS_RE.search(f"{name} {label} {autocomplete}"))
     return has_form, purchase, address, phone
