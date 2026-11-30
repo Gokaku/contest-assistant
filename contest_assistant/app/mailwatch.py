@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
+import campaigns
 import notify
 import store
 from domains import base_domain
@@ -152,27 +153,30 @@ def from_giveaway(addr, gw):
 def match_giveaway(sender_addr, subject, text, links, statuses=("entered", "won", "new")):
     """Finds the giveaway you entered that this mail belongs to.
 
-    1. sender or link domain equals the giveaway's domain (big shared platforms don't count)
-    2. only for giveaways you already entered: the brand name (e.g. "musterfirma" from musterfirma.de)
-       appears in sender, subject or text – many brands send through agencies. For giveaways you haven't
-       entered this is too loose (a brand like "bild" is also an ordinary word), so they need a domain match.
+    Prefer a campaign URL. Domain and brand fallbacks need a unique match.
     """
     marks = ",".join("?" * len(statuses))
-    entered = store.q(f"SELECT id, title, domain, status FROM giveaways WHERE status IN ({marks}) "
-                      "ORDER BY CASE status WHEN 'entered' THEN 0 WHEN 'won' THEN 1 ELSE 2 END, "
-                      "COALESCE(entered_at, found_at) DESC", tuple(statuses))
-    doms = ({base_domain(sender_addr.split("@")[-1])} | {base_domain(urlparse(u).hostname) for u in links[:200]}) \
-        - PLATFORMS
-    for g in entered:
-        if base_domain(g["domain"]) in doms:
-            return g
+    entered = store.q(f"SELECT id,title,domain,status,url,url_final,organizer_url FROM giveaways "
+                      f"WHERE status IN ({marks}) AND duplicate_of IS NULL", tuple(statuses))
+    urls = {key for u in links[:200] if (key := campaigns.key(u.rstrip(".,;)]")))}
+    doms = ({base_domain(sender_addr.split("@")[-1])} | {base_domain(urlparse(u).hostname) for u in urls}) - PLATFORMS
+    exact = [g for g in entered if base_domain(g["domain"]) in doms and any(
+        campaigns.key(g[field]) in urls for field in ("url", "url_final", "organizer_url")
+    )]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    domain_matches = [g for g in entered if base_domain(g["domain"]) in doms]
+    if domain_matches:
+        return domain_matches[0] if len(domain_matches) == 1 else None
     hay = f"{sender_addr} {subject} {text[:4000]}".lower()
-    entered = [g for g in entered if g.get("status") in ("entered", "won")]
+    brand_matches = []
     for g in entered:
+        if g["status"] not in ("entered", "won"):
+            continue
         brand = base_domain(g["domain"]).split(".")[0]
         if len(brand) >= 4 and re.search(rf"\b{re.escape(brand)}\b", hay):
-            return g
-    return None
+            brand_matches.append(g)
+    return brand_matches[0] if len(brand_matches) == 1 else None
 
 
 # --- sender verification: real DKIM check -------------------------------------------
@@ -210,7 +214,7 @@ def _dns_lookup(name, timeout):
     return b"".join(b"".join(r.strings) for r in answers[:1])
 
 
-def sender_verified(raw, addr):
+def sender_verified(raw, addr, required_headers=()):
     """True if the mail carries a valid DKIM signature from the sender's own domain (aligned with From).
     A truncated mail (over 2 MB) can't be verified and counts as unverified."""
     if not raw or "@" not in (addr or ""):
@@ -219,8 +223,9 @@ def sender_verified(raw, addr):
     want = base_domain(addr.rsplit("@", 1)[1])
     try:
         d = dkim.DKIM(raw, timeout=3)
-        if sum(1 for h in d.headers if h[0].lower() == b"from") != 1:
-            return False                     # two From lines: which one would the mail app show?
+        present = [name.lower() for name, _ in d.headers]
+        if any(present.count(name) != 1 for name in (b"from", *required_headers)):
+            return False
         sigs = [h for h in d.headers if h[0].lower() == b"dkim-signature"][:3]
         for i in range(len(sigs)):
             try:
@@ -228,7 +233,8 @@ def sender_verified(raw, addr):
                     continue
                 if b"l" in (d.signature_fields or {}):
                     continue                 # signs only the start of the body – anything could be appended
-                if base_domain(d.domain.decode("ascii", "ignore")) == want:
+                signed_headers = {h.strip().lower() for h in d.signature_fields.get(b"h", b"").split(b":")}
+                if base_domain(d.domain.decode("ascii", "ignore")) == want and signed_headers.issuperset(required_headers):
                     return True
             except dkim.DKIMException:
                 continue
@@ -247,7 +253,7 @@ def unsubscribe_info(msg):
     return http, mailto, one_click
 
 
-def record_sender(name, addr, msg, verified):
+def record_sender(name, addr, msg, verified, raw=None):
     """Remembers newsletter senders so you can unsubscribe once a giveaway is over."""
     http, mailto, one_click = unsubscribe_info(msg)
     if not (http or mailto) or "@" not in (addr or ""):
@@ -255,28 +261,33 @@ def record_sender(name, addr, msg, verified):
     dom = base_domain(addr.rsplit("@", 1)[1])
     if dom in FREEMAIL:
         return      # gmail.com & co. aren't one sender – every account holder could change "their" links
+    headers = (b"list-unsubscribe", b"list-unsubscribe-post") if one_click else (b"list-unsubscribe",)
+    authenticated = verified and sender_verified(raw, addr, required_headers=headers)
     gid = None
     for g in store.q("SELECT id, domain FROM giveaways WHERE status IN ('entered','won','expired','new','ignored','filtered') "
+                     "AND duplicate_of IS NULL "
                      "ORDER BY CASE status WHEN 'entered' THEN 0 WHEN 'won' THEN 1 ELSE 2 END"):
         if base_domain(g["domain"]) == dom:
             gid = g["id"]
             break
     now = time.time()
     store.x(
-        "INSERT INTO senders(domain,name,mails,last_at,unsub_url,unsub_mailto,one_click,verified,giveaway_id) "
-        "VALUES(?,?,1,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET mails=mails+1, last_at=excluded.last_at, "
-        # once a sender is verified, only verified mails may change its unsubscribe links – otherwise a
-        # spoofed mail could swap in a tracking link that the add-on would then call for you
+        "INSERT INTO senders(domain,name,mails,last_at,unsub_url,unsub_mailto,one_click,verified,"
+        "unsubscribe_authenticated,giveaway_id) VALUES(?,?,1,?,?,?,?,?,?,?) "
+        "ON CONFLICT(domain) DO UPDATE SET mails=mails+1, last_at=excluded.last_at, "
         "name=CASE WHEN excluded.verified=1 OR verified=0 THEN COALESCE(excluded.name, name) ELSE name END, "
-        "unsub_url=CASE WHEN excluded.verified=1 THEN excluded.unsub_url "
-        "WHEN verified=0 THEN COALESCE(excluded.unsub_url, unsub_url) ELSE unsub_url END, "
-        "unsub_mailto=CASE WHEN excluded.verified=1 THEN excluded.unsub_mailto "
-        "WHEN verified=0 THEN COALESCE(excluded.unsub_mailto, unsub_mailto) ELSE unsub_mailto END, "
-        "one_click=CASE WHEN excluded.verified=1 OR verified=0 THEN excluded.one_click ELSE one_click END, "
+        "unsub_url=CASE WHEN excluded.unsubscribe_authenticated=1 OR (unsubscribe_authenticated=0 AND "
+        "(excluded.verified=1 OR verified=0)) THEN excluded.unsub_url ELSE unsub_url END, "
+        "unsub_mailto=CASE WHEN excluded.unsubscribe_authenticated=1 OR (unsubscribe_authenticated=0 AND "
+        "(excluded.verified=1 OR verified=0)) THEN excluded.unsub_mailto ELSE unsub_mailto END, "
+        "one_click=CASE WHEN excluded.unsubscribe_authenticated=1 THEN excluded.one_click "
+        "WHEN unsubscribe_authenticated=0 THEN 0 ELSE one_click END, "
+        "unsubscribe_authenticated=MAX(unsubscribe_authenticated,excluded.unsubscribe_authenticated), "
         "verified=MAX(verified, excluded.verified), giveaway_id=COALESCE(excluded.giveaway_id, giveaway_id), "
         # still mailing 3 days after you unsubscribed? show that
         "status=CASE WHEN status='unsubscribed' AND ? - unsubscribed_at > 259200 THEN 'still_sending' ELSE status END",
-        (dom, (name or "")[:100] or None, now, http, mailto, int(one_click), int(verified), gid, now))
+        (dom, (name or "")[:100] or None, now, http, mailto, int(one_click and authenticated), int(verified),
+         int(authenticated), gid, now))
 
 
 def handle(key, msg, raw=None):
@@ -289,7 +300,7 @@ def handle(key, msg, raw=None):
     # verified = really from that domain; own = really from the giveaway's organizer. Anyone can get a
     # validly signed Gmail address, so only `own` may change a ticket's result.
     own = verified and from_giveaway(addr, gw)
-    record_sender(name, addr, msg, verified)
+    record_sender(name, addr, msg, verified, raw)
     snippet = re.sub(r"\s+", " ", text)[:300] if kind != "other" else ""
     store.x(
         "INSERT OR IGNORE INTO mails(uid,sender,subject,date,kind,flags,giveaway_id,snippet,seen_at) "

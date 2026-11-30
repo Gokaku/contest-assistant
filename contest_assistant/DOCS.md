@@ -12,6 +12,7 @@ Finds legit giveaways, helps you enter them in seconds and tells you when you've
 3. **Start** the add-on and open **Contests** in the sidebar.
 4. Under **Setup**:
    - **Giveaway sources:** built-in retailer and directory sources are on by default and can be switched off individually. You can also add your own feeds or listing pages.
+   - Find [RSS feeds and search templates](https://github.com/Gokaku/contest-assistant#rss-feeds-und-suchvorlagen) for bikes, household equipment, outdoor gear, tools and electronics.
    - **Inbox:** tap **Test connection**.
    - **Fill in bookmark:** add it to your browser.
 
@@ -46,7 +47,7 @@ Daily giveaways (and Advent calendars) show up under **Enter again today** each 
 
 ## After a giveaway
 
-- **Newsletters** (Inbox): unsubscribe from senders once a giveaway is over. Verified senders: one tap. Others: you decide, or mark them as spam.
+- **Newsletters** (Inbox) offers one-tap unsubscribe when the sender signed the unsubscribe instructions. For browser-based requests, choose **Mark as unsubscribed** once you have finished.
 - **Data deletion**: on ended giveaways, "Request data deletion" prepares a GDPR request to the organizer. Send it from your contest address and tap "Mark as requested".
 - **Wins**: add the prize, its value and tick "Received" when it arrives.
 

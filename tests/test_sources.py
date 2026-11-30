@@ -337,3 +337,137 @@ def test_instagram_post_needs_public_caption_or_official_rules(fin, monkeypatch)
     gid, new = finder.add(unverified, cfg={"min_score": 0}, manual=True)
     assert not new and finder.rules.INSTAGRAM_UNVERIFIED in store.q(
         "SELECT flags FROM giveaways WHERE id=?", (gid,), one=True)["flags"]
+
+
+def test_prize_value_and_evidence_cite_organizer_rules(fin, monkeypatch):
+    finder, store = fin
+    url = "https://shop.example/gewinnspiel"
+    rules_url = "https://shop.example/regeln"
+    page = giveaway("Hauptgewinn: ein Saugroboter im Wert von 1.299,99 €.")
+    page = page.replace("Grafikkarte gewinnen", "Sommer-Gewinnspiel").replace("Grafikkarten-Gewinnspiel", "Gewinnspiel")
+    mock_pages(finder, monkeypatch, {
+        url: (200, page), rules_url: (200, "Teilnahme kostenlos. Kein Kauf erforderlich."),
+    })
+    gid, new = finder.add(url, source="feed.example")
+    ticket = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
+    assert new and ticket["prize_kind"] == "appliances" and ticket["advertised_value"] == 1299.99
+    assert "Saugroboter" in ticket["prize_mention"]
+    proof = ticket["entry_evidence"]
+    assert proof["purchase"]["url"] == rules_url and "Kein Kauf" in proof["purchase"]["excerpt"]
+    assert proof["address"]["state"] == "observed" and proof["address"]["url"] == url
+    assert ticket["prize_value"] is None
+
+
+@pytest.mark.parametrize("wording", [
+    "Eine Teilnahme ohne Kauf ist nicht möglich.",
+    "Ohne Kauf ist keine Teilnahme möglich.",
+    "Ohne vorherigen Kauf ist die Teilnahme ausgeschlossen.",
+    "You cannot enter without a purchase.",
+])
+def test_purchase_denial_is_not_marked_purchase_free(fin, monkeypatch, wording):
+    finder, store = fin
+    url = "https://shop.example/gewinnspiel"
+    rules_url = "https://shop.example/regeln"
+    mock_pages(finder, monkeypatch, {url: (200, giveaway()), rules_url: (200, wording)})
+    gid, new = finder.add(url, source="feed.example")
+    ticket = store.q("SELECT status,flags,entry_evidence FROM giveaways WHERE id=?", (gid,), one=True)
+    assert not new and ticket["status"] == "filtered" and finder.rules.PURCHASE in ticket["flags"]
+    proof = ticket["entry_evidence"]["purchase"]
+    assert proof["state"] == "required" and proof["url"] == rules_url and wording in proof["excerpt"]
+
+
+@pytest.mark.parametrize("copy, value", [
+    ("Win a camera worth 49.99 EUR", 49.99),
+    ("Win a camera worth €49.99", 49.99),
+    ("Win a camera worth EUR 1,299.99", 1299.99),
+    ("Kamera im Wert von 1.299,99 Euro", 1299.99),
+    ("Kamera im Wert von 1.299 Euro", 1299),
+    ("Kamera im Wert von 49,99 Euro", 49.99),
+    ("Kamera im Wert von 49,99,00 Euro", None),
+])
+def test_advertised_euros_in_german_and_english(fin, copy, value):
+    finder, _ = fin
+    assert finder.prizes.describe(copy)[2] == value
+
+
+def test_sources_share_one_campaign_and_keep_different_campaign_ids(fin, monkeypatch):
+    finder, store = fin
+    first, second = "https://first.example/feed", "https://second.example/feed"
+    direct = "https://shop.example/gewinnspiel?key=one"
+    tracked = direct + "&utm_campaign=promo"
+    other = "https://shop.example/gewinnspiel?key=two"
+    feeds = {
+        first: [tracked, direct], second: [direct, other],
+    }
+    pages = {tracked: (200, giveaway()), other: (200, giveaway())}
+    for source, links in feeds.items():
+        items = "".join(f"<item><title>Grafikkarte</title><link>{link.replace('&', '&amp;')}</link></item>"
+                        for link in links)
+        pages[source] = (200, f"<rss version='2.0'><channel><title>Feed</title>{items}</channel></rss>")
+    seen = mock_pages(finder, monkeypatch, pages)
+    monkeypatch.setattr(finder.time, "sleep", lambda _: None)
+    assert finder.run({"builtin_sources": False, "feeds": [first, second]})["new"] == 2
+    assert store.q("SELECT url_final FROM giveaways ORDER BY id") == [{"url_final": tracked}, {"url_final": other}]
+    assert direct not in seen
+    metrics = store.source_metrics()
+    assert (metrics[first]["checked"], metrics[first]["suitable"], metrics[first]["discovered"]) == (1, 1, 1)
+    assert (metrics[second]["checked"], metrics[second]["suitable"], metrics[second]["discovered"]) == (2, 2, 1)
+    store.x("UPDATE giveaways SET ends='2000-01-01'")
+    store.expire()
+    assert store.source_metrics()[first]["suitable"] == 1
+    assert store.source_metrics()[second]["suitable"] == 2
+
+
+@pytest.mark.parametrize("public_caption", [True, False])
+def test_official_entry_form_reuses_instagram_campaign(fin, monkeypatch, public_caption):
+    finder, store = fin
+    organizer = "https://www.caseking.de/ssd-gewinnspiel"
+    post = "https://www.instagram.com/p/Prize123/"
+    promo = giveaway().replace("</main>", f'<p>Kommentiere den Beitrag auf Instagram.</p><a href="{post}">'
+                                            "Zum Instagram-Gewinnspiel</a></main>")
+    caption = """<meta property="og:description" content='1 likes - caseking.de on January 1, 2027:
+                "SSD Gewinnspiel. Folge uns. Teilnahmeschluss: 31.12.2099."'>"""
+    mock_pages(finder, monkeypatch, {post: (200, caption) if public_caption else (403, "Login"), organizer: (200, promo)})
+    gid, new = finder.add(post, source="feed.example")
+    assert new is public_caption
+    assert finder.add(organizer, source="retailer.example") == (gid, not public_caption)
+    assert store.q("SELECT url_final,entry_effort,status FROM giveaways") == [
+        {"url_final": organizer, "entry_effort": "form", "status": "new"},
+    ]
+
+
+def test_existing_campaign_deduplication_preserves_entered_history(fin):
+    finder, store = fin
+    base = "https://shop.example/gewinnspiel"
+    with sqlite3.connect(store.DB_PATH) as conn:
+        conn.executescript(store.SCHEMA)
+        for variant, status, entered in (("", "entered", 1), ("?utm_source=blog", "new", None),
+                                         ("?utm_source=mail", "won", 2)):
+            conn.execute("INSERT INTO giveaways(url,url_final,title,status,entered_at) VALUES(?,?,?,?,?)",
+                         (base + variant, base + variant, "SSD Giveaway", status, entered))
+    tickets = store.q("SELECT id,status,duplicate_of FROM giveaways ORDER BY id")
+    assert tickets == [{"id": 1, "status": "entered", "duplicate_of": None},
+                       {"id": 2, "status": "new", "duplicate_of": 3},
+                       {"id": 3, "status": "won", "duplicate_of": None}]
+    assert store.find_campaign(base)["id"] == 3
+
+
+def test_campaign_migration_retries_after_interruption(fin, monkeypatch):
+    _, store = fin
+    base = "https://shop.example/gewinnspiel"
+    with sqlite3.connect(store.DB_PATH) as conn:
+        conn.executescript(store.SCHEMA)
+        conn.execute("INSERT INTO giveaways(url,url_final,title,status) VALUES(?,?,?,'new')",
+                     (base, base, "SSD Giveaway"))
+    backfill = store._backfill_campaign_links
+
+    def interrupted(conn):
+        backfill(conn)
+        raise RuntimeError("interrupted during migration")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_backfill_campaign_links", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            store.find_campaign(base)
+    assert store._conn is None
+    assert store.find_campaign(f"{base}?utm_source=test")["url"] == base

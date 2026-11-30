@@ -31,6 +31,15 @@ PURCHASE_RE = re.compile(
     r"|(?:customers|entrants) who (?:purchase|buy)|(?:must|have to) (?:buy|purchase)",
     re.I,
 )
+WITHOUT_PURCHASE = r"\bohne (?:einen? )?(?:vorherig(?:e|en) )?(?:kauf|bestellung|kaufbeleg|kassenbon)\b"
+ENTRY_DENIED = r"(?:nicht möglich|unmöglich|ausgeschlossen|unzulässig|untersagt|nicht gestattet)"
+ENTRY_WITHOUT_PURCHASE_DENIED = re.compile(
+    rf"\b(?:teilnahme|teilnehmen|mitmachen)\b[^.!?;]{{0,40}}{WITHOUT_PURCHASE}[^.!?;]{{0,50}}\b{ENTRY_DENIED}\b"
+    rf"|{WITHOUT_PURCHASE}[^.!?;]{{0,50}}\b(?:keine teilnahme|nicht teilnehm\w*|nicht mitmachen|"
+    rf"teilnahme (?:ist )?{ENTRY_DENIED})\b"
+    r"|\b(?:cannot|can not|can't|may not) (?:enter|participate) without (?:a )?(?:purchase|receipt)\b",
+    re.I,
+)
 NO_PURCHASE_RE = re.compile(
     r"\b(?:kein(?:e|en)?|ohne|no)\s+(?:einen?\s+)?(?:kauf(?:zwang|pflicht)?|bestellung|purchase)"
     r"(?:\s+(?:erforderlich|notwendig|required))?\b"
@@ -75,6 +84,26 @@ ENTRY_STEPS = re.compile(
     r"|daily entr|jeden tag.{0,70}türchen", re.I,
 )
 SOCIAL_STEPS = re.compile(r"kommentier|\bkommentar|\bcomment|\blike\b|\bliken\b|\bfolge\b|\bfolgen\b|\bfollow\b|markiere", re.I)
+ENTRY_ACTIONS = {
+    "account": ("Account or sign-in required", re.compile(
+        r"registrier(?:e|en) (?:dich|sie sich)|konto (?:erstellen|anlegen)|(?:logg(?:e|en)|meld(?:e|en)) "
+        r"(?:dich|sie sich) (?:ein|an)|sign in to enter|create an account to enter", re.I)),
+    "newsletter": ("Newsletter sign-up required", re.compile(
+        r"newsletter\s+(?:abonnieren|anmelden)|(?:abonniere|subscribe to).{0,35}newsletter|newsletter[- ]anmeldung "
+        r"(?:ist )?erforderlich", re.I)),
+    "quiz": ("Question or quiz", re.compile(
+        r"beantworte.{0,30}(?:frage|quiz)|gewinnspielfrage|answer the question", re.I)),
+}
+CHECKS = ("purchase", "address", "phone")
+CHECK_PATTERNS = {"address": re.compile(TERMS_ADDRESS, re.I),
+                  "phone": re.compile(TERMS_PHONE, re.I)}
+CHECK_LABELS = {
+    "purchase": (PURCHASE, "Organizer says no purchase is required"),
+    "address": (ADDRESS, "No required postal address in the visible form"),
+    "phone": (PHONE, "No required phone number in the visible form"),
+}
+EVIDENCE_ORDER = {"observed": 1, "explicit": 2, "required": 3}
+SENTENCES = re.compile(r"(?<=[.!?;])\s+(?=[A-ZÄÖÜ])|\n")
 
 
 def established(url):
@@ -89,6 +118,7 @@ def risky_domain(host):
 def form_requirements(content):
     """Find a visible entry form and detect required receipts, addresses and phone numbers."""
     has_form = purchase = address = phone = False
+    fields_found = {}
     labels = {label.get("for"): label.get_text(" ", strip=True) for label in content.select("label[for]")}
     for form in content.find_all("form"):
         identity = " ".join(str(form.get(key, "")) for key in ("id", "class", "action", "role"))
@@ -124,18 +154,32 @@ def form_requirements(content):
         for kind, name, label, autocomplete, required in fields:
             if not required or kind == "email":
                 continue
-            purchase |= bool(PURCHASE_FIELD.search(f"{name} {label}"))
-            phone |= (kind == "tel" or any(part == "tel" or part.startswith("tel-") for part in autocomplete.split()) or
-                      bool(PHONE_RE.search(f"{name} {label}")))
-            if not re.search(r"e[ -]?mail|\bmail\b", f"{name} {label}", re.I):
-                address |= bool(ADDRESS_RE.search(f"{name} {label} {autocomplete}"))
-    return has_form, purchase, address, phone
+            details = f"{name} {label}"
+            proof = label.strip() or name.strip() or autocomplete or kind
+            if PURCHASE_FIELD.search(details):
+                purchase = True
+                fields_found.setdefault("purchase", proof)
+            if (kind == "tel" or any(part == "tel" or part.startswith("tel-") for part in autocomplete.split()) or
+                    PHONE_RE.search(details)):
+                phone = True
+                fields_found.setdefault("phone", proof)
+            if (not re.search(r"e[ -]?mail|\bmail\b", details, re.I) and
+                    ADDRESS_RE.search(f"{details} {autocomplete}")):
+                address = True
+                fields_found.setdefault("address", proof)
+    return has_form, purchase, address, phone, fields_found
+
+
+def _purchase_match(text):
+    return ENTRY_WITHOUT_PURCHASE_DENIED.search(text) or PURCHASE_RE.search(
+        NO_PURCHASE_RE.sub(lambda match: " " * len(match[0]), text),
+    )
 
 
 def text_requirements(text):
     """Check legal copy for explicit requirements at entry, ignoring details asked of winners."""
-    purchase = bool(PURCHASE_RE.search(NO_PURCHASE_RE.sub(" ", text)))
-    sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ])|\n", text)
+    purchase = bool(_purchase_match(text))
+    sentences = SENTENCES.split(text)
     required = []
     for detail in (TERMS_ADDRESS, TERMS_PHONE):
         required.append(any(
@@ -145,3 +189,46 @@ def text_requirements(text):
             for sentence in sentences
         ))
     return purchase, *required
+
+
+def _excerpt(text, position=0, width=220):
+    start = max(0, position - 65)
+    return ("…" if start else "") + text[start:start + width].strip() + ("…" if start + width < len(text) else "")
+
+
+def combine_evidence(primary, extra):
+    """Keep the strongest source per fact, preferring the actual entry page on ties."""
+    for key, fact in extra.items():
+        if key not in primary or EVIDENCE_ORDER[fact["state"]] > EVIDENCE_ORDER[primary[key]["state"]]:
+            primary[key] = fact
+
+
+def entry_evidence(documents, has_form=False, form_fields=None):
+    """Collect short, attributable excerpts about entry. No field values are read."""
+    evidence = {}
+    form_fields = form_fields or {}
+    page_url = documents[0][0]
+    if has_form:
+        evidence["form"] = {"state": "observed", "label": "Entry form found", "url": page_url}
+        evidence["purchase"] = {"state": "observed", "label": "No purchase-proof field in the visible form", "url": page_url}
+        for key in ("address", "phone"):
+            evidence[key] = {"state": "observed", "label": CHECK_LABELS[key][1], "url": page_url}
+    for key, label in form_fields.items():
+        evidence[key] = {"state": "required", "label": CHECK_LABELS[key][0], "url": page_url,
+                         "excerpt": _excerpt(f"Required form field: {label}")}
+    effort = "form" if has_form else None
+    for url, text in documents:
+        for sentence in SENTENCES.split(text):
+            for key, required in zip(CHECKS, text_requirements(sentence)):
+                if required and evidence.get(key, {}).get("state") != "required":
+                    match = _purchase_match(sentence) if key == "purchase" else CHECK_PATTERNS[key].search(sentence)
+                    evidence[key] = {"state": "required", "label": CHECK_LABELS[key][0], "url": url,
+                                     "excerpt": _excerpt(sentence, match.start() if match else 0)}
+            if evidence.get("purchase", {}).get("state") in (None, "observed") and (match := NO_PURCHASE_RE.search(sentence)):
+                evidence["purchase"] = {"state": "explicit", "label": CHECK_LABELS["purchase"][1],
+                                        "url": url, "excerpt": _excerpt(sentence, match.start())}
+        for key, (label, pattern) in ENTRY_ACTIONS.items():
+            if key not in evidence and (match := pattern.search(text)):
+                evidence[key] = {"state": "required", "label": label, "url": url, "excerpt": _excerpt(text, match.start())}
+    effort = next((key for key in ENTRY_ACTIONS if key in evidence), effort)
+    return evidence, effort

@@ -10,7 +10,7 @@ RUN pip3 install --no-cache-dir --break-system-packages --require-hashes -r /app
 
 COPY app /app
 COPY run.sh /run.sh
-RUN chmod 0755 /run.sh && chmod -R a-w /app
+RUN chmod 0755 /run.sh && chmod -R a+rX,a-w /app
 WORKDIR /app
 
 CMD ["/run.sh"]

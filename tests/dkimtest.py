@@ -30,14 +30,17 @@ def dns(name, timeout=3):
     return None
 
 
-def signed(msg, domain=None):
+def signed(msg, domain=None, include_unsubscribe=True):
     """Signs the mail as `domain` (default: the From domain). Returns (message, raw bytes)."""
     import email
     raw = msg.as_bytes()
     if domain is None:
         domain = msg["From"].rsplit("@", 1)[1].strip(">").strip()
     priv, _ = _key(domain)
-    sig = dkim.sign(raw, SELECTOR, domain.encode(), priv, include_headers=[b"from", b"subject", b"date"])
+    headers = [b"from", b"subject", b"date"]
+    if include_unsubscribe:
+        headers.extend(name for name in (b"list-unsubscribe", b"list-unsubscribe-post") if name.decode() in msg)
+    sig = dkim.sign(raw, SELECTOR, domain.encode(), priv, include_headers=headers)
     raw = sig + raw
     return email.message_from_bytes(raw), raw
 

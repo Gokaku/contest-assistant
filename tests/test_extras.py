@@ -90,6 +90,42 @@ def test_interests_sort_and_filter(page, app_url, env):
     requests.post(app_url + "api/interests", json={"likes": [], "dislikes": []})
 
 
+def test_prize_feedback_changes_order_and_can_be_cleared(page, app_url, env):
+    a = ins(env, title="Saugroboter A", category="household", prize_kind="appliances")
+    b = ins(env, title="Saugroboter B", category="household", prize_kind="appliances")
+    c = ins(env, title="Saugroboter C", category="household", prize_kind="appliances",
+            advertised_value=450,
+            entry_evidence=json.dumps({"purchase": {"label": "Organizer says no purchase is required",
+                                                   "state": "explicit", "url": "https://shop.example/rules",
+                                                   "excerpt": "Kein Kauf erforderlich."}}))
+    d = ins(env, title="Outdoor-Dachzelt", category="outdoor", prize_kind="equipment")
+    book = ins(env, title="Buch", category="books", prize_kind="books")
+    ids = {a, b, c, d, book}
+
+    def order():
+        return [g["id"] for g in requests.get(app_url + "api/giveaways").json() if g["id"] in ids]
+
+    assert order().index(c) < order().index(d) < order().index(book)
+    assert requests.post(app_url + f"api/giveaways/{a}/status",
+                         json={"status": "ignored", "reason": "prize"}).ok
+    page.goto(app_url)
+    ticket = page.locator(f"#g{c}")
+    expect(ticket).to_contain_text("Advertised value")
+    ticket.get_by_text("Entry requirements and sources").click()
+    expect(ticket.locator("q")).to_have_text("Kein Kauf erforderlich.")
+    expect(ticket.get_by_role("link", name="Source")).to_have_attribute("href", "https://shop.example/rules")
+    skipped = page.locator(f"#g{b}")
+    skipped.get_by_text("Ignore with reason", exact=True).click()
+    skipped.get_by_role("button", name="Prize doesn’t interest me").click()
+    expect(skipped).to_have_count(0)
+    assert order() == [d, c, book]
+    expect(page.locator(f"#g{d}, #g{c}, #g{book}").first).to_have_attribute("id", f"g{d}")
+    page.get_by_role("tab", name="Setup").click()
+    page.get_by_role("button", name="Clear learned ranking").click()
+    expect(page.get_by_text("Learned ranking cleared", exact=True)).to_be_visible()
+    assert order() == [c, d, book]
+
+
 # --- newsletters --------------------------------------------------------------------
 
 @pytest.fixture
@@ -155,6 +191,40 @@ def test_unverified_sender_is_never_contacted(app_mod, monkeypatch):
     assert r["done"] is False and r["verified"] is False and r["open"].startswith("https://")
 
 
+def test_signed_sender_requires_signed_unsubscribe_instructions(app_mod, monkeypatch):
+    import dkimtest
+
+    main, mailwatch, store = app_mod
+    msg, raw = dkimtest.signed(nl("Shop <news@shop.de>"), include_unsubscribe=False)
+    mailwatch.handle("missing-coverage", msg, raw=raw)
+    row = store.q("SELECT verified,unsubscribe_authenticated,one_click FROM senders WHERE domain='shop.de'", one=True)
+    assert row == {"verified": 1, "unsubscribe_authenticated": 0, "one_click": 0}
+    monkeypatch.setattr(main.net, "post", lambda *a, **k: pytest.fail("one-click instructions must be signed"))
+    result = main.app.test_client().post("/api/senders/shop.de/unsubscribe", headers=H,
+                                        environ_base={"REMOTE_ADDR": "172.30.32.2"}).get_json()
+    assert not result["done"] and not result["verified"]
+
+
+def test_mail_and_entry_reports_distinguish_same_shop_campaigns(app_mod):
+    main, mailwatch, store = app_mod
+
+    def add(url):
+        return store.x("INSERT INTO giveaways(url,url_final,title,domain,status) VALUES(?,?,?,'shop.example','new')",
+                       (url, url, url))
+
+    first_url = "https://shop.example/gewinnspiel?key=one"
+    second_url = "https://shop.example/gewinnspiel?key=two"
+    first, second = add(first_url), add(second_url)
+    assert mailwatch.match_giveaway("news@shop.example", "Vielen Dank", "", []) is None
+    assert mailwatch.match_giveaway("news@shop.example", "Vielen Dank", "", [first_url])["id"] == first
+    assert main.apply_report({"url": "https://shop.example/gewinnspiel"}) is None
+    assert main.apply_report({"id": second, "url": "https://shop.example/gewinnspiel"}) == second
+    other_url = "https://shop.example/another-campaign"
+    other = add(other_url)
+    assert main.apply_report({"id": first, "url": other_url}) == other
+    assert store.q("SELECT status FROM giveaways WHERE id=?", (first,), one=True)["status"] == "new"
+
+
 def test_only_https_or_mailto_unsubscribe_links(app_mod):
     _, mailwatch, store = app_mod
     feed(mailwatch, "n4", nl("A <a@evil-links.de>", unsub="javascript:alert(1)"))
@@ -182,10 +252,18 @@ def test_newsletter_list_in_inbox(page, app_url, env):
     expect(page.get_by_test_id("sender").filter(has_text="Promo X")).to_contain_text("sender not verified")
     page.screenshot(path=SHOTS / "14_newsletters.png", full_page=True)
     # unverified: the add-on asks first; dismissing keeps everything as it was
-    page.on("dialog", lambda d: d.dismiss())
-    page.get_by_test_id("sender").filter(has_text="Promo X").get_by_role("button", name="Unsubscribe").click()
+    page.once("dialog", lambda d: d.dismiss())
+    page.get_by_test_id("sender").filter(has_text="Promo X").get_by_role("button", name="Unsubscribe", exact=True).click()
     page.wait_for_timeout(500)
     assert db(env).execute("SELECT status FROM senders WHERE domain='promo-x.biz'").fetchone()[0] == "active"
+    page.evaluate("window.open = () => null")
+    page.once("dialog", lambda d: d.accept())
+    promo = page.get_by_test_id("sender").filter(has_text="Promo X")
+    promo.get_by_role("button", name="Unsubscribe", exact=True).click()
+    expect(page.get_by_text("Finish on the page that opened, then mark the sender as unsubscribed.")).to_be_visible()
+    assert db(env).execute("SELECT status FROM senders WHERE domain='promo-x.biz'").fetchone()[0] == "active"
+    promo.get_by_role("button", name="Mark as unsubscribed").click()
+    expect(promo).to_contain_text("Unsubscribed")
 
 
 # --- data deletion ------------------------------------------------------------------

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.8
+
+- Prioritize tangible prizes such as appliances, bikes, tools and outdoor gear alongside hardware. Set preferences for specific prize types and see the organizer's stated value when it can be identified.
+- Show evidence for entry requirements and link to the form or rules. Separate explicit statements from what was observed in the visible form.
+- Combine tracked URLs and corroborated Instagram and organizer links into one giveaway. Show source results over the last 30 days.
+- Learn from repeated ignore reasons and clear this feedback in Setup. Add retailer sources and a guide to RSS feeds and targeted Google Alerts.
+- Recognize purchase requirements phrased as a denial of entry without purchase. Recover verified entry forms when an earlier Instagram link was filtered.
+- Read common German and English euro formats, retain source results after expiration, and complete campaign-link migration atomically.
+- Resolve mail and Autofill reports by campaign when a retailer has several giveaways. Check that one-click unsubscribe instructions are signed, and let users confirm browser-based unsubscriptions.
+- Make the bundled app readable by its unprivileged user, including builds from checkouts with restrictive file permissions.
+
 ## 1.6.7
 
 - Search official ALTERNATE, MediaMarkt and Caseking sources and Hardwareluxx giveaways. Prioritize hardware prizes and resolve organizer links from mydealz RSS descriptions, including older filtered tips that are still in the feed.
