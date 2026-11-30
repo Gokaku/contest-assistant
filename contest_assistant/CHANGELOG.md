@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.7
+
+- Search official ALTERNATE, MediaMarkt and Caseking sources and Hardwareluxx giveaways. Prioritize hardware prizes and resolve organizer links from mydealz RSS descriptions, including older filtered tips that are still in the feed.
+- Check entry forms and linked rules for mandatory purchases, postal addresses and phone numbers. The address and phone exception is limited to known retailer sites. Filter `.gratis` domains and recheck tickets on the New list.
+- Open verifiable Instagram giveaways directly at the post for manual entry.
+
 ## 1.6.6
 
 - Giveaways stuck on a directory site (mitspiel.com, and the directories the add-on searches itself) go to **Filtered out**: you can't enter there. Entries already on your list are re-sorted when the add-on starts.

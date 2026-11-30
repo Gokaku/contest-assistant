@@ -50,8 +50,8 @@ def test_directory_page_with_redirect_links(fin, site, workdir):
     ok, msg = finder.check_feed(f"{site}/directory.html")
     assert ok and "3 giveaway links" in msg
     entries, kind = finder.read_source(f"{site}/directory.html")
-    assert kind == "page" and [t for _, t, _ in entries] == ["Toaster Gewinnspiel", "Uhr Gewinnspiel", "Grill Gewinnspiel"]
-    assert entries[0][2] == "Brot"
+    assert kind == "page" and [e.title for e in entries] == ["Toaster Gewinnspiel", "Uhr Gewinnspiel", "Grill Gewinnspiel"]
+    assert entries[0].answer == "Brot"
     res = finder.run({"feeds": [f"{site}/directory.html"], "builtin_sources": False, "min_score": 60})
     assert res["checked"] == 3
     g = store.q("SELECT * FROM giveaways WHERE title='Toaster Gewinnspiel'", one=True)
@@ -80,7 +80,7 @@ def test_first_entry_free_is_flagged(fin, workdir, site):
 def test_builtin_sources_switch(fin):
     finder, store = fin
     urls = finder.active_sources({"feeds": ["https://my.feed/x"]})
-    assert urls[:3] == [s["url"] for s in finder.BUILTIN_SOURCES] and urls[-1] == "https://my.feed/x"
+    assert urls[:-1] == [s["url"] for s in finder.BUILTIN_SOURCES] and urls[-1] == "https://my.feed/x"
     store.set_setting("sources_off", ["mydealz"])
     assert "https://www.mydealz.de/rss/gruppe/gewinnspiele" not in finder.active_sources({})
     assert finder.active_sources({"builtin_sources": False, "feeds": []}) == []
@@ -131,3 +131,138 @@ def test_directory_sites_are_filtered_out(fin, site, monkeypatch):
     assert finder.refilter_directories() == 1
     assert store.q("SELECT status FROM giveaways WHERE id=?", (old,), one=True)["status"] == "filtered"
     assert store.q("SELECT status FROM giveaways WHERE id=?", (keep,), one=True)["status"] == "new"
+
+
+def mock_pages(finder, monkeypatch, pages):
+    seen = []
+
+    def get(url, **kwargs):
+        seen.append(url)
+        default = (200, "Teilnahmebedingungen. Teilnahme kostenlos.") if url.endswith("/regeln") else (404, "")
+        code, html = pages.get(url, default)
+        response = requests.Response()
+        response.url = url
+        response.status_code = code
+        response._content = html.encode("utf-8")
+        return response
+
+    monkeypatch.setattr(finder.net, "get", get)
+    return seen
+
+
+def giveaway(extra="", fields="", terms="/regeln"):
+    return f"""<meta charset='utf-8'><title>Grafikkarte gewinnen</title>
+        <main><h1>Grafikkarten-Gewinnspiel</h1><p>Teilnahmeschluss: 31.12.2099.</p>
+        <p>{extra}</p><form><input type="email" name="email">{fields}
+        <button>Jetzt teilnehmen</button></form><a href="{terms}">Teilnahmebedingungen</a></main>
+        <footer><a href="/impressum">Impressum</a> <a href="/privacy">Datenschutz</a> Vorkasse</footer>"""
+
+
+def test_mydealz_rss_rechecks_old_filtered_ticket_without_opening_thread(fin, monkeypatch):
+    finder, store = fin
+    rss = next(s["url"] for s in finder.BUILTIN_SOURCES if s["key"] == "mydealz")
+    thread = "https://www.mydealz.de/diskussion/grafikkarte-gewinnspiel-123"
+    purchase = "https://shop.example/gewinnspiel"
+    real = "https://another-shop.example/gewinnspiel"
+    feed = f"""<rss version="2.0"><channel><title>mydealz</title><item>
+      <title>Grafikkarte gewinnen</title><link>{thread}</link>
+      <description><![CDATA[<a href="{purchase}">Zum Deal</a> <a href="{real}">{real}</a>]]></description>
+      </item></channel></rss>"""
+    seen = mock_pages(finder, monkeypatch, {
+        rss: (200, feed), thread: (403, "Bot check"), purchase: (200, giveaway("Ein Kauf ist erforderlich.")),
+        real: (200, giveaway("Kein Kauf erforderlich. Für die Teilnahme ist nur eine E-Mail-Adresse anzugeben.")),
+    })
+    monkeypatch.setattr(finder.time, "sleep", lambda _: None)
+    gid = store.x("INSERT INTO giveaways(url,url_final,title,source,domain,status,score,checked_at,found_at) "
+                  "VALUES(?,?,?,?,?,'filtered',20,1,1)",
+                  (thread, thread, "Alter mydealz-Tipp", "www.mydealz.de", "www.mydealz.de"))
+    assert finder.run({"builtin_sources": False, "feeds": [rss]})["new"] == 1
+    ticket = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
+    assert ticket["status"] == "new" and ticket["url_final"] == real and ticket["category"] == "tech"
+    assert thread not in seen
+    assert finder.run({"builtin_sources": False, "feeds": [rss]})["new"] == 0
+
+
+@pytest.mark.parametrize("host, fields, copy, legal, flag", [
+    ("store.example", '<input name="telefon" type="tel" required>', "", "", "Phone number required to enter"),
+    ("store.example", '<label for="plz">Postleitzahl *</label><input id="plz">', "", "", "Postal address required to enter"),
+    ("store.example", '<input name="telefon" type="tel" placeholder="Optional">', "",
+     "Im Gewinnfall ist für den Versand eine Anschrift anzugeben.", None),
+    ("store.example", "", "", "Für die Teilnahme ist eine Postanschrift anzugeben.", "Postal address required to enter"),
+    ("store.example", "", "Der Kauf ist nicht erforderlich.", "Keine Teilnahmegebühr. Ein Kauf ist keine Voraussetzung.", None),
+    ("store.example", "", "Teilnahme kostenlos.", "Lade deinen Kassenbon hoch.", "Purchase required before entry"),
+    ("store.example", '<input type="file" name="kassenbon" required>', "", "", "Purchase required before entry"),
+    ("www.mediamarkt.de", '<input name="telefon" aria-required="true">', "", "", None),
+    ("www.mediamarkt.de", "", "", "Teilnahme nur mit einem Kauf.", "Purchase required before entry"),
+    ("promo.mediamarkt.de", '<input name="wohnadresse" required>', "", "", "Postal address required to enter"),
+    ("www.mediamarkt.de.example", '<input name="telefon" required>', "", "", "Phone number required to enter"),
+    ("prize.gratis", "", "", "", "Suspicious .gratis domain"),
+])
+def test_entry_requirements(fin, monkeypatch, host, fields, copy, legal, flag):
+    finder, store = fin
+    url = f"https://{host}/gewinnspiel"
+    seen = mock_pages(finder, monkeypatch, {
+        url: (200, giveaway(copy, fields)),
+        f"https://{host}/regeln": (200, f"<meta charset='utf-8'><main>{legal or 'Teilnahme ab 18 Jahren.'}</main>"),
+    })
+    gid, new = finder.add(url, source="feed.example", cfg={"min_score": 0})
+    ticket = store.q("SELECT status, flags, good FROM giveaways WHERE id=?", (gid,), one=True)
+    assert new == (flag is None)
+    if flag:
+        assert ticket["status"] == "filtered" and flag in ticket["flags"]
+    if host == "prize.gratis":
+        assert seen == []
+    if host == "www.mediamarkt.de" and fields:
+        assert finder.rules.PHONE in ticket["good"]
+
+
+def test_recheck_filters_existing_ticket_when_address_becomes_required(fin, monkeypatch):
+    finder, store = fin
+    url = "https://store.example/gewinnspiel"
+    pages = {url: (200, giveaway())}
+    mock_pages(finder, monkeypatch, pages)
+    monkeypatch.setattr(finder.time, "sleep", lambda _: None)
+    gid, new = finder.add(url, source="feed.example")
+    assert new
+    pages[url] = (200, giveaway(fields='<input name="shippingAddress" autocomplete="street-address" required>'))
+    finder.recheck(max_age_h=0)
+    ticket = store.q("SELECT status, flags FROM giveaways WHERE id=?", (gid,), one=True)
+    assert ticket["status"] == "filtered" and finder.rules.ADDRESS in ticket["flags"]
+
+
+def test_unreadable_linked_rules_filter_automatic_result(fin, monkeypatch):
+    finder, store = fin
+    url = "https://shop.example/gewinnspiel"
+    mock_pages(finder, monkeypatch, {url: (200, giveaway()), "https://shop.example/regeln": (403, "Login")})
+    gid, new = finder.add(url, source="feed.example", cfg={"min_score": 0})
+    assert not new and finder.rules.NOT_CONFIRMED in store.q(
+        "SELECT flags FROM giveaways WHERE id=?", (gid,), one=True)["flags"]
+
+
+def test_instagram_post_needs_public_caption_or_official_rules(fin, monkeypatch):
+    finder, store = fin
+    post = "https://www.instagram.com/p/Gpu123/"
+    confirmed = "https://www.instagram.com/reel/Hardware456/"
+    unverified = "https://www.instagram.com/p/Fake/"
+    organizer = "https://www.caseking.de/blog/gewinnspiel"
+    mock_pages(finder, monkeypatch, {
+        post: (403, "Login"),
+        organizer: (200, f"""<meta charset="utf-8"><title>Caseking GPU Giveaway</title>
+              <main><h1>Grafikkarten-Gewinnspiel</h1><p>Kommentiere den Beitrag auf Instagram.
+              Teilnahmeschluss: 31.12.2099.</p><a href="{post}?igsh=abc">Zum Instagram-Gewinnspiel</a></main>"""),
+        confirmed: (200, """<meta property="og:description"
+                   content='10 likes, 4 comments - alternate.de on November 29, 2026:
+                   "Grafikkarten-Gewinnspiel! Kommentiere den Beitrag. Teilnahmeschluss: 31.12.2099."'>"""),
+        unverified: (200, """<meta property="og:description"
+                   content='4 likes, 2 comments - unverifiziert on November 29, 2026:
+                   "Grafikkarten-Gewinnspiel! Folge uns. Teilnahmeschluss: 31.12.2099."'>"""),
+    })
+    gid, new = finder.add(organizer, source="feed.example")
+    assert new
+    ticket = store.q("SELECT url_final, organizer_url, good FROM giveaways WHERE id=?", (gid,), one=True)
+    assert ticket["url_final"] == post and ticket["organizer_url"] == organizer
+    assert finder.rules.INSTAGRAM in ticket["good"]
+    assert finder.add(confirmed, source="feed.example")[1]
+    gid, new = finder.add(unverified, cfg={"min_score": 0}, manual=True)
+    assert not new and finder.rules.INSTAGRAM_UNVERIFIED in store.q(
+        "SELECT flags FROM giveaways WHERE id=?", (gid,), one=True)["flags"]
