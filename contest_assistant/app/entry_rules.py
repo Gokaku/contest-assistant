@@ -31,6 +31,15 @@ PURCHASE_RE = re.compile(
     r"|(?:customers|entrants) who (?:purchase|buy)|(?:must|have to) (?:buy|purchase)",
     re.I,
 )
+WITHOUT_PURCHASE = r"\bohne (?:einen? )?(?:vorherig(?:e|en) )?(?:kauf|bestellung|kaufbeleg|kassenbon)\b"
+ENTRY_DENIED = r"(?:nicht möglich|unmöglich|ausgeschlossen|unzulässig|untersagt|nicht gestattet)"
+ENTRY_WITHOUT_PURCHASE_DENIED = re.compile(
+    rf"\b(?:teilnahme|teilnehmen|mitmachen)\b[^.!?;]{{0,40}}{WITHOUT_PURCHASE}[^.!?;]{{0,50}}\b{ENTRY_DENIED}\b"
+    rf"|{WITHOUT_PURCHASE}[^.!?;]{{0,50}}\b(?:keine teilnahme|nicht teilnehm\w*|nicht mitmachen|"
+    rf"teilnahme (?:ist )?{ENTRY_DENIED})\b"
+    r"|\b(?:cannot|can not|can't|may not) (?:enter|participate) without (?:a )?(?:purchase|receipt)\b",
+    re.I,
+)
 NO_PURCHASE_RE = re.compile(
     r"\b(?:kein(?:e|en)?|ohne|no)\s+(?:einen?\s+)?(?:kauf(?:zwang|pflicht)?|bestellung|purchase)"
     r"(?:\s+(?:erforderlich|notwendig|required))?\b"
@@ -86,7 +95,7 @@ ENTRY_ACTIONS = {
         r"beantworte.{0,30}(?:frage|quiz)|gewinnspielfrage|answer the question", re.I)),
 }
 CHECKS = ("purchase", "address", "phone")
-CHECK_PATTERNS = {"purchase": PURCHASE_RE, "address": re.compile(TERMS_ADDRESS, re.I),
+CHECK_PATTERNS = {"address": re.compile(TERMS_ADDRESS, re.I),
                   "phone": re.compile(TERMS_PHONE, re.I)}
 CHECK_LABELS = {
     "purchase": (PURCHASE, "Organizer says no purchase is required"),
@@ -94,6 +103,7 @@ CHECK_LABELS = {
     "phone": (PHONE, "No required phone number in the visible form"),
 }
 EVIDENCE_ORDER = {"observed": 1, "explicit": 2, "required": 3}
+SENTENCES = re.compile(r"(?<=[.!?;])\s+(?=[A-ZÄÖÜ])|\n")
 
 
 def established(url):
@@ -160,10 +170,16 @@ def form_requirements(content):
     return has_form, purchase, address, phone, fields_found
 
 
+def _purchase_match(text):
+    return ENTRY_WITHOUT_PURCHASE_DENIED.search(text) or PURCHASE_RE.search(
+        NO_PURCHASE_RE.sub(lambda match: " " * len(match[0]), text),
+    )
+
+
 def text_requirements(text):
     """Check legal copy for explicit requirements at entry, ignoring details asked of winners."""
-    purchase = bool(PURCHASE_RE.search(NO_PURCHASE_RE.sub(" ", text)))
-    sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ])|\n", text)
+    purchase = bool(_purchase_match(text))
+    sentences = SENTENCES.split(text)
     required = []
     for detail in (TERMS_ADDRESS, TERMS_PHONE):
         required.append(any(
@@ -202,15 +218,15 @@ def entry_evidence(documents, has_form=False, form_fields=None):
                          "excerpt": _excerpt(f"Required form field: {label}")}
     effort = "form" if has_form else None
     for url, text in documents:
-        if (match := NO_PURCHASE_RE.search(text)) and evidence.get("purchase", {}).get("state") in (None, "observed"):
-            evidence["purchase"] = {"state": "explicit", "label": CHECK_LABELS["purchase"][1],
-                                    "url": url, "excerpt": _excerpt(text, match.start())}
-        for sentence in re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ])|\n", text):
+        for sentence in SENTENCES.split(text):
             for key, required in zip(CHECKS, text_requirements(sentence)):
                 if required and evidence.get(key, {}).get("state") != "required":
-                    match = CHECK_PATTERNS[key].search(sentence)
+                    match = _purchase_match(sentence) if key == "purchase" else CHECK_PATTERNS[key].search(sentence)
                     evidence[key] = {"state": "required", "label": CHECK_LABELS[key][0], "url": url,
                                      "excerpt": _excerpt(sentence, match.start() if match else 0)}
+            if evidence.get("purchase", {}).get("state") in (None, "observed") and (match := NO_PURCHASE_RE.search(sentence)):
+                evidence["purchase"] = {"state": "explicit", "label": CHECK_LABELS["purchase"][1],
+                                        "url": url, "excerpt": _excerpt(sentence, match.start())}
         for key, (label, pattern) in ENTRY_ACTIONS.items():
             if key not in evidence and (match := pattern.search(text)):
                 evidence[key] = {"state": "required", "label": label, "url": url, "excerpt": _excerpt(text, match.start())}

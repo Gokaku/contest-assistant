@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS source_giveaways(
   giveaway_id INTEGER NOT NULL,
   last_seen REAL NOT NULL,
   discovered_at REAL,
+  suitable_at REAL,
   PRIMARY KEY(url,giveaway_id)
 );
 CREATE TABLE IF NOT EXISTS mails(
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS senders(
   unsub_mailto TEXT,
   one_click INTEGER DEFAULT 0,
   verified INTEGER DEFAULT 0,
+  unsubscribe_authenticated INTEGER NOT NULL DEFAULT 0,
   giveaway_id INTEGER,
   status TEXT DEFAULT 'active',
   unsubscribed_at REAL
@@ -121,16 +123,31 @@ def _db():
     with _lock:                     # two threads must not both open the database on start
         if _conn is not None:
             return _conn
-        _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-        _conn.row_factory = sqlite3.Row
-        _conn.executescript(SCHEMA)
-        cols = {r[1] for r in _conn.execute("PRAGMA table_info(giveaways)")}
-        for col, typ in MIGRATIONS:
-            if col not in cols:
-                _conn.execute(f"ALTER TABLE giveaways ADD COLUMN {col} {typ}")
-        if "duplicate_of" not in cols:
-            _backfill_campaign_links(_conn)
-        _conn.commit()
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.executescript(SCHEMA)
+            with conn:
+                # SQLite otherwise commits schema changes before the data migration starts.
+                conn.execute("BEGIN")
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(giveaways)")}
+                for col, typ in MIGRATIONS:
+                    if col not in cols:
+                        conn.execute(f"ALTER TABLE giveaways ADD COLUMN {col} {typ}")
+                if not conn.execute("SELECT 1 FROM settings WHERE key='campaign_links_backfilled'").fetchone():
+                    _backfill_campaign_links(conn)
+                    conn.execute("INSERT INTO settings(key,value) VALUES ('campaign_links_backfilled','true')")
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(source_giveaways)")}
+                if "suitable_at" not in cols:
+                    conn.execute("ALTER TABLE source_giveaways ADD COLUMN suitable_at REAL")
+                    conn.execute("UPDATE source_giveaways SET suitable_at=discovered_at")
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(senders)")}
+                if "unsubscribe_authenticated" not in cols:
+                    conn.execute("ALTER TABLE senders ADD COLUMN unsubscribe_authenticated INTEGER NOT NULL DEFAULT 0")
+        except Exception:
+            conn.close()
+            raise
+        _conn = conn
     return _conn
 
 
@@ -227,11 +244,13 @@ def move_campaign_links(conn, old_id, gid):
     conn.execute("UPDATE campaign_links SET giveaway_id=? WHERE giveaway_id=?", (gid, old_id))
     conn.execute("UPDATE giveaways SET duplicate_of=? WHERE duplicate_of=?", (gid, old_id))
     conn.execute(
-        "INSERT INTO source_giveaways(url,giveaway_id,last_seen,discovered_at) "
-        "SELECT url,?,last_seen,discovered_at FROM source_giveaways WHERE giveaway_id=? "
+        "INSERT INTO source_giveaways(url,giveaway_id,last_seen,discovered_at,suitable_at) "
+        "SELECT url,?,last_seen,discovered_at,suitable_at FROM source_giveaways WHERE giveaway_id=? "
         "ON CONFLICT(url,giveaway_id) DO UPDATE SET last_seen=MAX(source_giveaways.last_seen,excluded.last_seen), "
         "discovered_at=MIN(COALESCE(source_giveaways.discovered_at,excluded.discovered_at),"
-        "COALESCE(excluded.discovered_at,source_giveaways.discovered_at))", (gid, old_id),
+        "COALESCE(excluded.discovered_at,source_giveaways.discovered_at)), "
+        "suitable_at=MAX(COALESCE(source_giveaways.suitable_at,excluded.suitable_at),"
+        "COALESCE(excluded.suitable_at,source_giveaways.suitable_at))", (gid, old_id),
     )
     conn.execute("DELETE FROM source_giveaways WHERE giveaway_id=?", (old_id,))
     conn.execute(
@@ -246,23 +265,31 @@ def record_source_scan(url, entries=None, error=None):
       "scan_at=excluded.scan_at, entries=excluded.entries, error=excluded.error", (url, time.time(), entries, error))
 
 
-def record_source_giveaways(observations):
+def record_source_giveaways(observations, min_score, blocked_flags):
     now = time.time()
+    marks = ",".join("?" * len(blocked_flags))
     with transaction() as conn:
-        conn.executemany("INSERT INTO source_giveaways(url,giveaway_id,last_seen,discovered_at) "
-                         "VALUES(?,COALESCE((SELECT duplicate_of FROM giveaways WHERE id=?),?),?,?) "
-                         "ON CONFLICT(url,giveaway_id) DO UPDATE SET last_seen=excluded.last_seen, "
-                         "discovered_at=COALESCE(source_giveaways.discovered_at,excluded.discovered_at)",
-                         [(url, gid, gid, now, now if discovered else None) for (url, gid), discovered in observations.items()])
+        conn.executemany(
+            "INSERT INTO source_giveaways(url,giveaway_id,last_seen,discovered_at,suitable_at) "
+            "SELECT ?,g.id,?,?,CASE WHEN g.active='running' AND g.status IN ('new','entered','won','ignored') "
+            "AND g.score>=? AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(g.flags) THEN g.flags ELSE '[]' END) "
+            f"WHERE value IN ({marks}) OR value LIKE 'Blocked word:%' OR value LIKE 'Not interested:%') THEN ? END "
+            "FROM giveaways g WHERE g.id=COALESCE((SELECT duplicate_of FROM giveaways WHERE id=?),?) "
+            "ON CONFLICT(url,giveaway_id) DO UPDATE SET last_seen=excluded.last_seen, "
+            "discovered_at=COALESCE(source_giveaways.discovered_at,excluded.discovered_at), "
+            "suitable_at=COALESCE(excluded.suitable_at,source_giveaways.suitable_at)",
+            [(url, now, now if discovered else None, min_score, *blocked_flags, now, gid, gid)
+             for (url, gid), discovered in observations.items()],
+        )
 
 
 def source_metrics():
     cutoff = time.time() - 30 * 86400
     counts = {row["url"]: row for row in q(
-        "SELECT s.url, COUNT(DISTINCT g.id) AS checked, COUNT(DISTINCT CASE WHEN g.status IN ('new','entered','won','ignored') "
-        "AND g.active='running' THEN g.id END) AS suitable, COUNT(DISTINCT CASE WHEN s.discovered_at>=? THEN g.id END) AS discovered "
+        "SELECT s.url, COUNT(DISTINCT g.id) AS checked, COUNT(DISTINCT CASE WHEN s.suitable_at>=? THEN g.id END) AS suitable, "
+        "COUNT(DISTINCT CASE WHEN s.discovered_at>=? THEN g.id END) AS discovered "
         "FROM source_giveaways s JOIN giveaways g ON g.id=s.giveaway_id "
-        "WHERE s.last_seen>=? AND g.duplicate_of IS NULL GROUP BY s.url", (cutoff, cutoff),
+        "WHERE s.last_seen>=? AND g.duplicate_of IS NULL GROUP BY s.url", (cutoff, cutoff, cutoff),
     )}
     return {row["url"]: dict(counts.get(row["url"], {"checked": 0, "suitable": 0, "discovered": 0}), **{
         "scan_at": row["scan_at"], "entries": row["entries"], "error": row["error"],
@@ -309,14 +336,16 @@ def prune(mail_days=14):
     keep_mail = max(int(mail_days) + 7, 30) * 86400
     x("DELETE FROM mails WHERE kind='other' AND seen_at < ?", (time.time() - keep_mail,))
     x("DELETE FROM mails WHERE kind!='other' AND seen_at < ?", (time.time() - 365 * 86400,))
-    x("DELETE FROM giveaways WHERE status IN ('expired','filtered','ignored') AND found_at < ?",
-      (time.time() - 180 * 86400,))
-    x("DELETE FROM giveaways WHERE duplicate_of IS NOT NULL AND entered_at IS NULL AND "
-      "(found_at < ? OR duplicate_of NOT IN (SELECT id FROM giveaways))", (time.time() - 180 * 86400,))
-    x("DELETE FROM campaign_links WHERE giveaway_id NOT IN (SELECT id FROM giveaways)")
-    x("DELETE FROM source_giveaways WHERE last_seen < ? OR giveaway_id NOT IN (SELECT id FROM giveaways)",
-      (time.time() - 30 * 86400,))
-    x("DELETE FROM source_scans WHERE scan_at < ?", (time.time() - 180 * 86400,))
+    now = time.time()
+    cutoff = now - 180 * 86400
+    with transaction() as conn:
+        conn.execute("DELETE FROM giveaways WHERE status IN ('expired','filtered','ignored') AND found_at < ?", (cutoff,))
+        conn.execute("DELETE FROM giveaways WHERE duplicate_of IS NOT NULL AND entered_at IS NULL AND "
+                     "(found_at < ? OR duplicate_of NOT IN (SELECT id FROM giveaways))", (cutoff,))
+        conn.execute("DELETE FROM campaign_links WHERE giveaway_id NOT IN (SELECT id FROM giveaways)")
+        conn.execute("DELETE FROM source_giveaways WHERE last_seen < ? OR giveaway_id NOT IN (SELECT id FROM giveaways)",
+                     (now - 30 * 86400,))
+        conn.execute("DELETE FROM source_scans WHERE scan_at < ?", (cutoff,))
 
 
 def counts():

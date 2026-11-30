@@ -23,8 +23,12 @@ KINDS = {
               r"kochbuch|kinderbuch|sachbuch|jugendbuch|hörbuch|books?|zeitschrift)\b", 0),
 }
 PATTERNS = {key: re.compile(kind[1], re.I) for key, kind in KINDS.items()}
-VALUE = re.compile(r"(?:\b(?:im|mit einem|mit dem) wert von|\bworth|\bgewinnwert\s*[:=])\s*"
-                   r"(?P<amount>\d(?:[\d.\u00a0\u202f ]*\d)?(?:,\d{2})?)\s*(?:€|eur\b|euro\b)", re.I)
+EURO_AMOUNT = r"\d+(?:(?:[.,]\d+|[\u00a0\u202f ]\d{3}))*"
+VALUE = re.compile(
+    r"(?:\b(?:im|mit einem|mit dem) wert von|\bworth|\bgewinnwert\s*[:=])\s*"
+    rf"(?:(?:€|EUR\b)\s*(?P<prefix>{EURO_AMOUNT})|(?P<suffix>{EURO_AMOUNT})\s*(?:€|eur\b|euro\b))", re.I,
+)
+EURO_GROUPS = re.compile(r"\d+|\d{1,3}(?P<separator>[., ])\d{3}(?:(?P=separator)\d{3})*")
 PRIZE_LINE = re.compile(
     r"(?:\b(?:hauptgewinn|sachpreis|gewinne?|zu gewinnen|die preise)\s*[:–-]|"
     r"\b(?:wir verlosen|gewinne|win)\s+)(?P<name>(?:[^.!?\n]|\.(?=\d)){4,125})", re.I,
@@ -54,13 +58,15 @@ def describe(title, text=""):
         mention = None
 
     values = set()
-    for line in (title, *[m["name"] for m in PRIZE_LINE.finditer(text)]):
+    for line in (title, *mentions):
         for value in VALUE.finditer(line):
-            number = re.sub(r"[.\s]", "", value["amount"]).replace(",", ".")
-            try:
-                euros = float(number)
-            except ValueError:
+            amount = re.sub(r"\s", " ", value["prefix"] or value["suffix"])
+            fractional = re.search(r"[.,](\d{2})$", amount)
+            whole = amount[:fractional.start()] if fractional else amount
+            digits = re.sub(r"[., ]", "", whole)
+            if len(digits) > 7 or not EURO_GROUPS.fullmatch(whole):
                 continue
+            euros = int(digits) + (int(fractional[1]) / 100 if fractional else 0)
             if 0 < euros <= 1_000_000:
                 values.add(euros)
     return kind, mention, next(iter(values)) if len(values) == 1 else None

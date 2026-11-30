@@ -17,7 +17,7 @@ The detection is tuned for German giveaways and mails and also understands Engli
 - **Tracks your entries:** *New*, *Entered*, *Won*, *Expired* and *Filtered out*, with the date you entered and the result.
 - **Watches your inbox (IMAP, read-only):** recognises win mails, rejections, confirmation mails (double opt-in) and **fake win mails** (fees, gift cards, bank details, time pressure, short links). Mails are matched to your entries by sender domain, and the result is set on the ticket.
 - **Interests:** choose general categories or specific prize types. Repeated ignore reasons lower similar results in the New list. Setup shows recent results per source and lets you clear learned ranking.
-- **Newsletters and data deletion:** unsubscribe from giveaway newsletters (one tap for verified senders) and send GDPR deletion requests to organizers once a giveaway is over.
+- **Newsletters and data deletion:** unsubscribe in one tap when senders sign their unsubscribe instructions. Browser-based unsubscribe requests can be confirmed in the app after completion. You can also send GDPR deletion requests to organizers once a giveaway is over.
 - **Wins and stats:** prize, value and delivery per win; entries per month, win rate and total value.
 - **Watches your spam folder:** found automatically, with a connection test in the Setup tab.
 - **Notifications:** push to your phone (`notify_service`) and a Home Assistant notification for new giveaways, giveaways ending tomorrow you haven't entered, daily giveaways, wins, scam warnings and confirmation mails.

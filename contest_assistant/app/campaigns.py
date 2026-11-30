@@ -32,3 +32,14 @@ def key(url):
         return urlunsplit((p.scheme, host, p.path or "/", "&".join(query), p.fragment))
     except ValueError:
         return None
+
+
+def report_path(url):
+    """The userscript reports origin and path. Query strings may contain personal tokens."""
+    normalized = key(url)
+    if normalized is None:
+        return None
+    p = urlsplit(normalized)
+    if p.username or p.password:
+        return None
+    return p.netloc.removeprefix("www."), p.path

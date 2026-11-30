@@ -174,7 +174,7 @@ RULES_TEXT = re.compile(r"teilnahmeberechtigt|teilnahme\s+(?:ab|ist|erfolgt|nur|
 ENTRY_REQUIREMENTS = {rules.PURCHASE, rules.ADDRESS, rules.PHONE}
 HARD_FLAGS = {DIRECTORY_FLAG, *ENTRY_REQUIREMENTS, rules.RISKY_DOMAIN,
               rules.INSTAGRAM_UNVERIFIED, *(label for _, label, pts in RED_FLAGS if pts >= 25)}
-DISCOVERY_VERSION = 2
+DISCOVERY_VERSION = 3
 
 
 def instagram_post(url):
@@ -652,9 +652,7 @@ def _retry_source(row, suggested):
             any(urlparse(source["url"]).hostname == row["source"] for source in BUILTIN_SOURCES))
 
 
-def _campaign_keys(url, analysis=None):
-    if analysis is None:
-        return {campaigns.key(url)}
+def _campaign_keys(url, analysis):
     return {campaigns.key(link) for link in (url, analysis["url_final"], *analysis["campaign_aliases"])}
 
 
@@ -664,13 +662,33 @@ def _discovery_details(analysis, title):
             json.dumps(analysis["entry_evidence"], ensure_ascii=False), analysis["entry_effort"])
 
 
-def _replace_analysis(row, a, cfg):
+def _better_entry(row, analysis, status):
+    if row["entered_at"] is not None or status != "new" or not _usable(analysis):
+        return False
+    flags = set(row["flags"])
+    if row["status"] == "filtered":
+        unresolved = {rules.INSTAGRAM_UNVERIFIED, rules.NOT_CONFIRMED}
+        return bool(flags & unresolved) and not (flags & (HARD_FLAGS - unresolved)) and not any(
+            flag.startswith(("Blocked word:", "Not interested:")) for flag in flags
+        )
+    return (row["status"] == "new" and row["entry_effort"] == "instagram" and
+            analysis["entry_effort"] == "form" and rules.established(analysis["url_final"]))
+
+
+def _replace_analysis(row, a, cfg, extra_keys=()):
     title = a["title"] or row["title"]
     status, category, flags = _classification(a, title, cfg, row["source"] == "manual")
     final = a["url_final"]
-    keys = _campaign_keys(row["url"], a)
+    keys = _campaign_keys(row["url"], a) | set(extra_keys)
     with store.transaction() as conn:
+        if not conn.execute("SELECT 1 FROM giveaways WHERE id=? AND status=? AND checked_at IS ? AND duplicate_of IS NULL",
+                            (row["id"], row["status"], row["checked_at"])).fetchone():
+            return row["id"], False
         other = store.campaign_match(conn, keys, except_id=row["id"])
+        while other and _better_entry(store._row(other), a, status):
+            conn.execute("UPDATE giveaways SET duplicate_of=? WHERE id=?", (row["id"], other["id"]))
+            store.move_campaign_links(conn, other["id"], row["id"])
+            other = store.campaign_match(conn, keys, except_id=row["id"])
         if other:
             moved = conn.execute("UPDATE giveaways SET duplicate_of=?,checked_at=? WHERE id=? AND status=? "
                                  "AND checked_at IS ? AND entered_at IS NULL AND duplicate_of IS NULL",
@@ -722,8 +740,10 @@ def add(url, title=None, source="manual", cfg=None, manual=False, answer=None, s
     keys = _campaign_keys(url, a)
     with store.transaction() as conn:
         other = store.campaign_match(conn, keys)
+        promote = other and _better_entry(store._row(other), a, status)
         if other:
-            store.link_campaign(conn, keys, other["id"])
+            if not promote:
+                store.link_campaign(conn, keys, other["id"])
         else:
             gid = conn.execute(
                 "INSERT INTO giveaways(url,url_final,title,source,domain,ends,score,flags,good,status,found_at,"
@@ -736,10 +756,9 @@ def add(url, title=None, source="manual", cfg=None, manual=False, answer=None, s
             ).lastrowid
             store.link_campaign(conn, keys, gid)
     if other:
-        # If both methods are corroborated, prefer the organizer's own entry form.
-        if (other["status"] == "new" and not other["entered_at"] and other["entry_effort"] == "instagram" and
-                status == "new" and a["entry_effort"] == "form" and rules.established(a["url_final"])):
-            _replace_analysis(store._row(other), a, cfg)
+        if promote:
+            gid, ready = _replace_analysis(store._row(other), a, cfg, extra_keys=keys)
+            return gid, ready and other["status"] == "filtered"
         return other["id"], False
     return gid, status == "new"
 
@@ -992,7 +1011,7 @@ def run(cfg):
         if analysed >= MAX_NEW_PER_RUN:
             break
     log.info("Search done: %s checked, %s new", found, new)
-    store.record_source_giveaways(observations)
+    store.record_source_giveaways(observations, int(cfg.get("min_score", 60)), HARD_FLAGS | {rules.NOT_CONFIRMED})
     return {"checked": found, "new": new, **recheck(cfg=cfg)}
 
 

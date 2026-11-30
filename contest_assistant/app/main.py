@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from flask import Flask, abort, jsonify, request, send_from_directory
 
 import bookmarklet
+import campaigns
 import config
 import entry_rules
 import finder
@@ -358,7 +359,7 @@ def unsubscribe(domain):
     url = row["unsub_url"] if (row["unsub_url"] or "").startswith("https://") else None
     # one-click only for senders your mail provider verified – for anyone else, an unsubscribe request
     # would just confirm to a spammer that your address is read
-    if url and row["one_click"] and row["verified"]:
+    if url and row["one_click"] and row["unsubscribe_authenticated"]:
         try:
             r = net.post(url, data={"List-Unsubscribe": "One-Click"},
                          headers={"User-Agent": finder.HEADERS["User-Agent"],
@@ -370,7 +371,7 @@ def unsubscribe(domain):
         except Exception as e:  # noqa: BLE001
             log.info("one-click unsubscribe failed for %s: %s", domain, e)
     mailto = row["unsub_mailto"] if (row["unsub_mailto"] or "").lower().startswith("mailto:") else None
-    return jsonify({"ok": True, "done": False, "open": url or mailto, "verified": bool(row["verified"])})
+    return jsonify({"ok": True, "done": False, "open": url or mailto, "verified": bool(row["unsubscribe_authenticated"])})
 
 
 @app.post("/api/senders/<domain>/status")
@@ -518,29 +519,31 @@ def _rate_limited(ip, limit=30, window=60):
     return len(dq) > limit
 
 
-_base = base_domain
-
-
 def apply_report(r):
     """Returns the id of the giveaway that was marked, or None."""
-    url = str(r.get("url") or "")[:500]
-    dom = _base(urlparse(url).hostname) if url.startswith(("http://", "https://")) else ""
+    url = str(r.get("url") or "")[:2048]
+    path = campaigns.report_path(url)
+    if path is None:
+        return None
     at = r.get("at")
     at = float(at) / 1000 if isinstance(at, (int, float)) and at > 0 else None
+    fields = ("url", "url_final", "organizer_url")
+
+    def matches(g):
+        return g and any(campaigns.report_path(g[field]) == path for field in fields)
+
     gid = r.get("id")
     if isinstance(gid, int) and not isinstance(gid, bool) and gid > 0:
-        g = store.q("SELECT id, domain FROM giveaways WHERE id=?", (gid,), one=True)
-        # the page must belong to that giveaway – a stale or wrong id never marks something else
-        if g and dom and _base(g["domain"]) == dom:
+        g = store.q("SELECT id,url,url_final,organizer_url FROM giveaways WHERE id=?", (gid,), one=True)
+        if matches(g):
             store.mark_entered(g["id"], at)
             return store.giveaway_id(g["id"])
-    if dom:
-        g = store.q("SELECT id, domain FROM giveaways WHERE status IN ('new','entered','filtered','ignored') AND duplicate_of IS NULL "
-                    "ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'entered' THEN 1 ELSE 2 END, found_at DESC")
-        for row in g:
-            if _base(row["domain"]) == dom:
-                store.mark_entered(row["id"], at)
-                return row["id"]
+    rows = store.q("SELECT id,url,url_final,organizer_url FROM giveaways "
+                   "WHERE status IN ('new','entered','filtered','ignored') AND duplicate_of IS NULL")
+    candidates = [g["id"] for g in rows if matches(g)]
+    if len(candidates) == 1:
+        store.mark_entered(candidates[0], at)
+        return candidates[0]
     return None
 
 

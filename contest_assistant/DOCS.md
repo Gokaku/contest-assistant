@@ -47,7 +47,7 @@ Daily giveaways (and Advent calendars) show up under **Enter again today** each 
 
 ## After a giveaway
 
-- **Newsletters** (Inbox): unsubscribe from senders once a giveaway is over. Verified senders: one tap. Others: you decide, or mark them as spam.
+- **Newsletters** (Inbox) offers one-tap unsubscribe when the sender signed the unsubscribe instructions. For browser-based requests, choose **Mark as unsubscribed** once you have finished.
 - **Data deletion**: on ended giveaways, "Request data deletion" prepares a GDPR request to the organizer. Send it from your contest address and tap "Mark as requested".
 - **Wins**: add the prize, its value and tick "Received" when it arrives.
 

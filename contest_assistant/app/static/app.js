@@ -4,6 +4,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // every change carries this header; another website can't set it (CSRF protection on the server)
 const api = (p, o={}) => fetch('api/' + p, {headers:{'Content-Type':'application/json', 'X-Contest-Assistant':'1'}, ...o}).then(r => r.json());
 let tab = 'new';
+let renderVersion = 0;
 let MIN_SCORE = 60;
 // "Open giveaway" links carry a signed marker for the auto-fill script. The add-on only signs giveaways
 // that passed the legit check and use HTTPS; links that aren't http(s) are never rendered as links.
@@ -197,7 +198,7 @@ async function detailsPanel(){
   </details>`;
 }
 
-async function showGiveaways(status){
+async function showGiveaways(status, version=renderVersion){
   await loadCats();
   const [rows, daily, details] = await Promise.all([
     api('giveaways?status=' + status),
@@ -220,6 +221,7 @@ async function showGiveaways(status){
   }
   if(status === 'entered') top = `<div class="row top">
       <button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div>`;
+  if(tab !== status || version !== renderVersion) return;
   const [h, p] = EMPTY[status];
   $('#main').innerHTML = top + (rows.length ? rows.map(g => ticket(g)).join('') : `<div class="empty"><strong>${h}</strong>${p}</div>`);
   const f = $('#addform'); if(f) f.onsubmit = addUrl;
@@ -253,6 +255,10 @@ async function act(btn){
   const status = {enter:'entered', ignore:'ignored', won:'won', unenter:'new', unwon:'entered', restore:'new'}[a];
   const r = await api(`giveaways/${id}/status`, {method:'POST', body:JSON.stringify({status, reason: btn.dataset.reason})});
   if(!r.ok) return toast(r.error || 'Could not change status');
+  if(a === 'ignore' && btn.dataset.reason){
+    toast('Ignored');
+    render(); return stats();
+  }
   if(a === 'enter' || a === 'won'){
     card.classList.add('in');
     card.querySelector('.stamp')?.remove();
@@ -266,8 +272,9 @@ async function act(btn){
   stats();
 }
 
-async function showMails(){
+async function showMails(version=renderVersion){
   const rows = await api('mails');
+  if(tab !== 'mails' || version !== renderVersion) return;
   const label = {win:'Possible win', suspicious:'Careful, probably a scam', confirmation:'Confirm your entry', lost:'Not won', entry:'Entry confirmed'};
   $('#main').innerHTML = `<div class="row top"><button class="pb" data-run="mail">Check inbox now</button></div>` +
     (rows.length ? rows.map(m => `<article class="mail ${m.kind}" data-testid="mail">
@@ -280,21 +287,24 @@ async function showMails(){
       <div class="m-snip">${esc(m.snippet)}</div></article>`).join('')
     : '<div class="empty"><strong>No contest mails</strong>Wins, confirmations and rejections show up here automatically.</div>');
   const senders = await api('senders');
-  if(!senders.length) return;
+  if(tab !== 'mails' || version !== renderVersion || !senders.length) return;
   const stateTxt = s => s.status === 'unsubscribed' ? `Unsubscribed ${fmtDay(s.unsubscribed_at)}`
     : s.status === 'still_sending' ? 'Still sending after you unsubscribed – mark as spam in GMX' : `${plural(s.mails,'mail','mails')}`;
   $('#main').insertAdjacentHTML('beforeend', `<h2 class="section-h" id="newsletters">Newsletters</h2>
-    <p class="section-p">Giveaways often sign you up for newsletters. Unsubscribe once a giveaway is over. Only senders your mail provider verified are unsubscribed automatically; for others you decide in the browser.</p>
+    <p class="section-p">Unsubscribe in one click when the sender signed the unsubscribe instructions. For browser-based requests, confirm when you have finished.</p>
     ${senders.map(s => `<article class="mail sender ${s.status}" data-testid="sender">
       <div class="m-subj">${esc(s.name || s.domain)}</div>
       <div class="m-meta">${esc(s.domain)}${s.giveaway_title ? ' – from: <b>' + esc(s.giveaway_title) + '</b>' : ''}</div>
       <div class="m-meta">${esc(stateTxt(s))}${s.verified ? '' : ' – sender not verified'}</div>
-      ${s.status !== 'unsubscribed' ? `<div class="row"><button class="pb" data-unsub="${esc(s.domain)}">Unsubscribe</button></div>` : ''}
+      ${s.status !== 'unsubscribed' ? `<div class="row"><button class="pb" data-unsub="${esc(s.domain)}">Unsubscribe</button>
+        ${s.unsub_url || s.unsub_mailto ? `<button class="b quiet" data-unsub-done="${esc(s.domain)}">Mark as unsubscribed</button>` : ''}
+        </div>` : ''}
     </article>`).join('')}`);
 }
 
-async function showSetup(){
+async function showSetup(version=renderVersion){
   const [s, bm] = await Promise.all([api('status'), api('bookmarklet')]);
+  if(tab !== 'setup' || version !== renderVersion) return;
   const href = 'javascript:' + encodeURIComponent(bm.code);
   const st = k => { const x = s.state[k]; return `${fmtTs(x.last)}${x.error ? ` <span class="err">Error: ${esc(x.error)}</span>` : ''}`; };
   $('#main').innerHTML = `
@@ -406,7 +416,9 @@ async function showSetup(){
 }
 
 async function loadInterests(){
+  const list = $('#cats');
   const r = await api('interests');
+  if(!list?.isConnected || tab !== 'setup') return;
   let likes = new Set(r.likes), dislikes = new Set(r.dislikes);
   const draw = () => {
     $('#cats').innerHTML = r.categories.map(c => {
@@ -435,8 +447,9 @@ async function loadInterests(){
   };
 }
 
-async function showStats(){
+async function showStats(version=renderVersion){
   const s = await api('stats');
+  if(tab !== 'stats' || version !== renderVersion) return;
   const max = Math.max(1, ...s.months.map(m => m.entries));
   const MF = new Intl.DateTimeFormat('en-GB', {month:'short'});
   $('#main').innerHTML = `
@@ -459,7 +472,9 @@ function sourceMetrics(m){
 }
 
 async function loadBuiltin(){
+  const list = $('#builtin');
   const r = await api('sources');
+  if(!list?.isConnected || tab !== 'setup') return;
   $('#builtin').innerHTML = r.builtin.map(s => `<li><span><b>${esc(s.label)}</b><br><small class="src">${esc(s.note)}</small>${sourceMetrics(s.metrics)}</span>
     <label class="tick"><input type="checkbox" data-src="${esc(s.key)}" ${s.on && r.builtin_enabled ? 'checked' : ''} ${r.builtin_enabled ? '' : 'disabled'}> On</label></li>`).join('')
     + (r.builtin_enabled ? '' : '<li><span>Built-in sources are switched off in the Configuration tab (builtin_sources).</span></li>');
@@ -471,8 +486,10 @@ async function loadBuiltin(){
 }
 
 async function loadFeeds(){
+  const list = $('#feedlist');
   loadBuiltin();
   const f = await api('feeds');
+  if(!list?.isConnected || tab !== 'setup') return;
   const rows = f.from_config.map(u => `<li><span>${esc(u)}${sourceMetrics(f.metrics[u])}</span><span class="src">from Configuration</span></li>`)
     .concat(f.from_ui.map(u => `<li><span>${esc(u)}${sourceMetrics(f.metrics[u])}</span><button class="linkbtn" data-delfeed="${esc(u)}">Remove</button></li>`));
   $('#feedlist').innerHTML = rows.join('') || '<li><span>No sources of your own yet.</span></li>';
@@ -505,10 +522,9 @@ async function unsub(domain){
   if(!r.open){ toast('This sender has no unsubscribe link. Mark its mails as spam in GMX.'); return; }
   const safe = /^(https:\/\/|mailto:)/i.test(r.open) ? r.open : null;
   if(!safe) return toast('Unsupported unsubscribe link');
-  if(!r.verified && !confirm('This sender isn’t verified. Unsubscribing tells a spammer your address works – marking it as spam is safer. Open the unsubscribe link anyway?')) return;
+  if(!r.verified && !confirm('The unsubscribe link could not be verified. Open it anyway?')) return;
   window.open(safe, '_blank', 'noopener,noreferrer');
-  await api(`senders/${encodeURIComponent(domain)}/status`, {method:'POST', body:JSON.stringify({status:'unsubscribed'})});
-  toast('Finish unsubscribing in the page that opened'); showMails();
+  toast('Finish on the page that opened, then mark the sender as unsubscribed.');
 }
 
 $('#main').addEventListener('submit', async e => {
@@ -526,10 +542,11 @@ async function runNow(job){
 }
 
 function render(){
-  if(tab === 'mails') return showMails();
-  if(tab === 'stats') return showStats();
-  if(tab === 'setup') return showSetup();
-  return showGiveaways(tab);
+  const version = ++renderVersion;
+  if(tab === 'mails') return showMails(version);
+  if(tab === 'stats') return showStats(version);
+  if(tab === 'setup') return showSetup(version);
+  return showGiveaways(tab, version);
 }
 
 $('#nav').onclick = e => {
@@ -544,6 +561,13 @@ $('#main').addEventListener('click', async e => {
   if(c){ try { await navigator.clipboard.writeText(c.dataset.copy); c.classList.add('done'); toast('Copied: ' + c.dataset.copy); } catch { prompt('Copy:', c.dataset.copy); } return; }
   const u = e.target.closest('[data-unsub]');
   if(u) return unsub(u.dataset.unsub);
+  const done = e.target.closest('[data-unsub-done]');
+  if(done){
+    const r = await api(`senders/${encodeURIComponent(done.dataset.unsubDone)}/status`,
+      {method:'POST', body:JSON.stringify({status:'unsubscribed'})});
+    if(r.ok){ toast('Unsubscribed'); return showMails(); }
+    return toast('Could not update the newsletter');
+  }
   const d = e.target.closest('[data-delfeed]');
   if(d){ await api('feeds', {method:'DELETE', body:JSON.stringify({url:d.dataset.delfeed})}); toast('Feed removed'); return loadFeeds(); }
   const a = e.target.closest('[data-act]'); if(a) return act(a);

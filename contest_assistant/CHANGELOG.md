@@ -6,6 +6,9 @@
 - Show evidence for entry requirements and link to the form or rules. Separate explicit statements from what was observed in the visible form.
 - Combine tracked URLs and corroborated Instagram and organizer links into one giveaway. Show source results over the last 30 days.
 - Learn from repeated ignore reasons and clear this feedback in Setup. Add retailer sources and a guide to RSS feeds and targeted Google Alerts.
+- Recognize purchase requirements phrased as a denial of entry without purchase. Recover verified entry forms when an earlier Instagram link was filtered.
+- Read common German and English euro formats, retain source results after expiration, and complete campaign-link migration atomically.
+- Resolve mail and Autofill reports by campaign when a retailer has several giveaways. Check that one-click unsubscribe instructions are signed, and let users confirm browser-based unsubscriptions.
 
 ## 1.6.7
 
