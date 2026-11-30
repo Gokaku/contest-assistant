@@ -11,7 +11,7 @@ Finds legit giveaways, helps you enter them in seconds and tells you when you've
    - The spam folder is found and checked automatically.
 3. **Start** the add-on and open **Contests** in the sidebar.
 4. Under **Setup**:
-   - **Giveaway sources:** three directories are built in and on by default. Add more feeds or directory pages if you like, e.g. a Google Alert delivered as an RSS feed.
+   - **Giveaway sources:** built-in retailer and directory sources are on by default and can be switched off individually. You can also add your own feeds or listing pages.
    - **Inbox:** tap **Test connection**.
    - **Fill in bookmark:** add it to your browser.
 

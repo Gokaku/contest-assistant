@@ -50,7 +50,7 @@ configuration:
     description: Wie weit beim ersten Check zurückgeschaut wird.
   builtin_sources:
     name: Eingebaute Gewinnspiel-Quellen
-    description: Prüft Supergewinne.de, Gewinnspielverzeichnis.de und mydealz. Einzelne Quellen lassen sich im Add-on unter Setup abschalten.
+    description: Prüft Händlerseiten und Gewinnspielverzeichnisse. Einzelne Quellen lassen sich im Add-on unter Setup abschalten.
   feeds:
     name: Feeds
     description: RSS-Feeds mit Gewinnspielen. Geht auch im Add-on unter Setup.

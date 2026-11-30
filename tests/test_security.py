@@ -558,8 +558,8 @@ def test_page_that_crashes_analysis_does_not_stop_search(workdir, monkeypatch):
     importlib.reload(store)
     finder = importlib.reload(finder)
     monkeypatch.setattr(finder, "active_sources", lambda cfg: ["https://dir.example/feed"])
-    monkeypatch.setattr(finder, "read_source", lambda src: ([("https://a.example/1", "A", None),
-                                                            ("https://b.example/2", "B", None)], "feed"))
+    monkeypatch.setattr(finder, "read_source", lambda src: ([finder.SourceEntry("https://a.example/1", "A"),
+                                                            finder.SourceEntry("https://b.example/2", "B")], "feed"))
     monkeypatch.setattr(finder.time, "sleep", lambda s: None)
     seen = []
 

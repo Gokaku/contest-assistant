@@ -78,6 +78,8 @@ MIGRATIONS = [
     ("prize_value", "REAL"),               # in €
     ("received_at", "REAL"),               # prize arrived
     ("answer", "TEXT"),                    # quiz answer hint from a directory
+    ("organizer_url", "TEXT"),             # campaign landing page for rechecking requirements and entry links
+    ("discovery_version", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 _lock = threading.RLock()
@@ -129,7 +131,7 @@ def x(sql, args=()):
         c = _db()
         cur = c.execute(sql, args)
         c.commit()
-        return cur.lastrowid
+        return cur.lastrowid if cur.rowcount else None
 
 
 # --- settings changed in the UI (feeds, blocked words) -----------------------

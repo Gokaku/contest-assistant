@@ -14,6 +14,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import bookmarklet
 import config
+import entry_rules
 import finder
 import mailwatch
 import net
@@ -80,7 +81,7 @@ def do(job):
             result = finder.run(cfg)
             reminders.new_found(cfg, result.get("new", 0))
         elif job == "recheck":
-            result = finder.recheck(limit=200, max_age_h=0)
+            result = finder.recheck(limit=200, max_age_h=0, cfg=cfg)
         else:
             result = mailwatch.run(cfg)
         STATE[job].update(last=time.time(), error=None, result=result)
@@ -136,12 +137,14 @@ def with_open(rows):
     min_score = int(config.options().get("min_score", 60))
     for g in rows if isinstance(rows, list) else [rows]:
         url = g.get("url_final") or g.get("url") or ""
-        if g.get("status") in ("new", "entered") and (g.get("score") or 0) >= min_score and url.startswith("https://"):
-            host = (urlparse(url).hostname or "").lower().rstrip(".")
-            host = host[4:] if host.startswith("www.") else host
-            if host:
-                exp = int(time.time()) + MARKER_TTL
-                g["open_host"], g["open_exp"], g["open_sig"] = host, exp, sign(f"{g['id']}~{host}~{exp}")
+        host = (urlparse(url).hostname or "").lower().rstrip(".")
+        if (g.get("status") in ("new", "entered") and (g.get("score") or 0) >= min_score and
+                host and url.startswith("https://") and base_domain(host) not in finder.SOCIAL and
+                not entry_rules.risky_domain(host) and
+                not set(g.get("flags") or []) & (finder.HARD_FLAGS | {entry_rules.NOT_CONFIRMED})):
+            host = host.removeprefix("www.")
+            exp = int(time.time()) + MARKER_TTL
+            g["open_host"], g["open_exp"], g["open_sig"] = host, exp, sign(f"{g['id']}~{host}~{exp}")
     return rows
 
 
@@ -169,11 +172,15 @@ def list_giveaways():
     if status in ("entered", "won"):
         order = "entered_at DESC"
     else:
-        # your interests first, then whatever ends soonest, then more winners, then the legit score
+        # Explicit interests come first. On New tickets, prioritize hardware and retailer campaigns.
         like_marks = ",".join("?" * len(likes)) or "''"
-        order = (f"CASE WHEN category IN ({like_marks}) THEN 0 ELSE 1 END, CASE WHEN ends IS NULL THEN 1 ELSE 0 END, "
-                 "ends ASC, COALESCE(prizes,1) DESC, score DESC")
+        order = f"CASE WHEN category IN ({like_marks}) THEN 0 ELSE 1 END, "
+        if status == "new":
+            order += "CASE WHEN category='tech' THEN 0 ELSE 1 END, CASE WHEN good LIKE ? THEN 0 ELSE 1 END, "
         args += likes
+        if status == "new":
+            args.append(f'%"{entry_rules.OFFICIAL}"%')
+        order += "CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends ASC, COALESCE(prizes,1) DESC, score DESC"
     marks = ",".join("?" * len(statuses))
     rows = store.q(f"SELECT * FROM giveaways WHERE status IN ({marks}) ORDER BY {order} LIMIT 300", tuple(args))
     for g in rows:
@@ -376,8 +383,10 @@ def set_interests():
     for g in store.q("SELECT id, category, flags FROM giveaways WHERE status='filtered' AND flags LIKE '%Not interested%'"):
         if g["category"] not in dislikes:
             flags = [f for f in g["flags"] if not f.startswith("Not interested")]
-            store.x("UPDATE giveaways SET status='new', flags=? WHERE id=? AND score>=?",
-                    (json.dumps(flags, ensure_ascii=False), g["id"], int(config.options().get("min_score", 60))))
+            if not set(flags) & (finder.HARD_FLAGS | {entry_rules.NOT_CONFIRMED}) and not any(
+                    flag.startswith("Blocked word:") for flag in flags):
+                store.x("UPDATE giveaways SET status='new', flags=? WHERE id=? AND status='filtered' AND score>=?",
+                        (json.dumps(flags, ensure_ascii=False), g["id"], int(config.options().get("min_score", 60))))
     for g in store.q("SELECT id, category, flags FROM giveaways WHERE status='filtered'"):
         if g["category"] in dislikes and not any(f.startswith("Not interested") for f in g["flags"]):
             store.x("UPDATE giveaways SET flags=? WHERE id=?",
