@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.8
+
+- Prioritize tangible prizes such as appliances, bikes, tools and outdoor gear alongside hardware. Set preferences for specific prize types and see the organizer's stated value when it can be identified.
+- Show evidence for entry requirements and link to the form or rules. Separate explicit statements from what was observed in the visible form.
+- Combine tracked URLs and corroborated Instagram and organizer links into one giveaway. Show source results over the last 30 days.
+- Learn from repeated ignore reasons and clear this feedback in Setup. Add retailer sources and a guide to RSS feeds and targeted Google Alerts.
+
 ## 1.6.7
 
 - Search official ALTERNATE, MediaMarkt and Caseking sources and Hardwareluxx giveaways. Prioritize hardware prizes and resolve organizer links from mydealz RSS descriptions, including older filtered tips that are still in the feed.

@@ -60,7 +60,9 @@ function chips(g){
       : '<li class="chip">Daily giveaway</li>');
   }
   if(g.status === 'ignored') out.push('<li class="chip">You ignored this</li>');
-  if(g.category && CATS[g.category]) out.push(`<li class="chip">${esc(CATS[g.category])}${g.interest ? ', your interest' : ''}</li>`);
+  const category = g.prize_kind || g.category;
+  if(category && CATS[category]) out.push(`<li class="chip">${esc(CATS[category])}${g.interest ? ', your interest' : ''}</li>`);
+  if(g.advertised_value) out.push(`<li class="chip">Advertised value ${fmtEuro(g.advertised_value)}</li>`);
   if(g.prizes > 1) out.push(`<li class="chip">${g.prizes} winners</li>`);
   if(g.answer && (g.status === 'new' || g.status === 'entered')) out.push(`<li class="chip">Answer hint: ${esc(g.answer)}</li>`);
   if(g.deletion_requested_at) out.push(`<li class="chip">Data deletion requested ${fmtDay(g.deletion_requested_at)}</li>`);
@@ -84,12 +86,38 @@ function checks(g){
   return `<div class="checks">${good.length ? 'Found: ' + good.join('') : ''}${good.length && bad.length ? '. ' : ''}${bad.length ? 'Watch out: ' + bad.join('') : ''}</div>`;
 }
 
+function entryEvidence(g){
+  const proof = g.entry_evidence || {};
+  const facts = Object.values(proof);
+  if(!facts.length) return '';
+  const fields = [['purchase', 'purchase proof'], ['address', 'postal address'], ['phone', 'phone number']];
+  const observed = fields.filter(([key]) => proof[key]?.state === 'observed').map(([, label]) => label);
+  const headline = fields.filter(([key]) => proof[key] && proof[key].state !== 'observed').map(([key]) => proof[key].label);
+  if(observed.length) headline.push(`No required fields for ${observed.join(', ')} in the visible form`);
+  const method = proof.instagram || proof.account || proof.newsletter || proof.quiz;
+  if(method) headline.push(method.label);
+  return `${headline.length ? `<p class="entry-summary">${headline.map(esc).join(' · ')}</p>` : ''}
+  <details class="entry-proof"><summary>Entry requirements and sources</summary>
+    <ul>${facts.map(f => `<li><strong>${esc(f.label)}</strong>
+      ${f.excerpt ? `<q>${esc(f.excerpt)}</q>` : ''}
+      ${safeUrl(f.url) !== '#' ? `<a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">Source</a>` : ''}</li>`).join('')}</ul>
+  </details>`;
+}
+
+function feedbackActions(g){
+  const reasons = [['prize', 'Prize doesn’t interest me'], ['effort', 'Too much effort']];
+  if(g.entry_effort === 'instagram') reasons.push(['instagram', 'Instagram entry']);
+  return `<details class="feedback"><summary>Ignore with reason</summary><div class="row">
+      ${reasons.map(([key, label]) => `<button class="b quiet" data-act="ignore" data-id="${g.id}"
+        data-reason="${key}">${label}</button>`).join('')}</div></details>`;
+}
+
 function ticket(g, compact=false){
   const url = esc(openHref(g));
   const open = `<a class="b main" href="${url}" target="_blank" rel="noopener noreferrer" data-testid="open" data-open="${g.id}" data-title="${esc(g.title)}">Open giveaway</a>`;
   let actions = {
     new: `${open}<button class="b" data-act="enter" data-id="${g.id}">Entered</button>
-          <button class="b quiet" data-act="ignore" data-id="${g.id}">Ignore</button>`,
+          <button class="b quiet" data-act="ignore" data-id="${g.id}">Ignore</button>${feedbackActions(g)}`,
     entered: `${g.daily && !isEnded(g) ? `${open}<button class="b" data-act="today" data-id="${g.id}">Done for today</button>` : ''}
           <button class="b" data-act="won" data-id="${g.id}">Won</button>
           <button class="b" data-act="lost" data-id="${g.id}">Not won</button>
@@ -110,7 +138,8 @@ function ticket(g, compact=false){
       <div class="serial">Ticket No. ${String(g.id).padStart(6,'0')}</div>
       <h3 class="t-title">${esc(g.title)}</h3>
       <div class="domain">${esc(g.domain)}</div>
-      ${chips(g)}${checks(g)}
+      ${g.prize_mention ? `<p class="prize-mention">${esc(g.prize_mention)}</p>` : ''}
+      ${chips(g)}${entryEvidence(g)}${checks(g)}
       ${actions ? `<div class="actions">${actions}</div>` : ''}
     </div>
     <div class="t-stub" title="Legitimacy score from 0 to 100">
@@ -222,7 +251,8 @@ async function act(btn){
     toast('Marked as not won'); return render();
   }
   const status = {enter:'entered', ignore:'ignored', won:'won', unenter:'new', unwon:'entered', restore:'new'}[a];
-  await api(`giveaways/${id}/status`, {method:'POST', body:JSON.stringify({status})});
+  const r = await api(`giveaways/${id}/status`, {method:'POST', body:JSON.stringify({status, reason: btn.dataset.reason})});
+  if(!r.ok) return toast(r.error || 'Could not change status');
   if(a === 'enter' || a === 'won'){
     card.classList.add('in');
     card.querySelector('.stamp')?.remove();
@@ -270,6 +300,7 @@ async function showSetup(){
   $('#main').innerHTML = `
   ${s.profile_missing.length ? `<div class="panel alert"><h2>Your details are missing</h2><p>Add these in the add-on’s Configuration tab: <b>${s.profile_missing.join(', ')}</b>. Then restart the add-on.</p></div>` : ''}
   <div class="panel" id="feeds"><h2>Giveaway sources</h2>
+    <p><a href="https://github.com/Gokaku/contest-assistant#rss-feeds-und-suchvorlagen" target="_blank" rel="noopener noreferrer">RSS feeds and search templates</a></p>
     <p>The add-on checks these every few hours. The built-in ones are giveaway directories that were checked by hand.</p>
     <ul class="flist" id="builtin"></ul>
     <p>Add more: any RSS feed or a giveaway directory page. A Google Alert works too – create one at
@@ -314,7 +345,8 @@ async function showSetup(){
     <div class="row"><button class="pb" data-run="search">Search now</button><button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div></div>
   <div class="panel" id="interests"><h2>Your interests</h2>
     <p>Tap once for “want”, twice for “don’t want”. Wanted prizes come first, unwanted ones go to Filtered out.</p>
-    <div class="cats" id="cats"></div></div>
+    <div class="cats" id="cats"></div>
+    <button class="b quiet" id="resetfeedback" hidden>Clear learned ranking</button></div>
   <div class="panel"><h2>Blocked words</h2>
     <p>Giveaways with one of these words in the title are filtered out. Separate them with commas.</p>
     <textarea id="blocked" aria-label="Blocked words" placeholder="e.g. Kreuzfahrt, Lotto, Casino"></textarea>
@@ -384,6 +416,13 @@ async function loadInterests(){
     }).join('');
   };
   draw();
+  const reset = $('#resetfeedback');
+  reset.hidden = !r.learned_count;
+  reset.onclick = async () => {
+    await api('interests/feedback', {method:'DELETE'});
+    reset.hidden = true;
+    toast('Learned ranking cleared');
+  };
   $('#cats').onclick = async e => {
     const b = e.target.closest('[data-cat]'); if(!b) return;
     const k = b.dataset.cat;
@@ -413,9 +452,15 @@ async function showStats(){
       <p>Data deletion requested at ${plural(s.deletions,'organizer','organizers')}. Unsubscribed from ${plural(s.unsubscribed,'newsletter','newsletters')}.</p></div>`;
 }
 
+function sourceMetrics(m){
+  if(!m) return '<small class="src metrics">Waiting for the first scan</small>';
+  if(m.error) return `<small class="src metrics">Last scan failed · ${esc(m.error)} · ${fmtTs(m.scan_at)}</small>`;
+  return `<small class="src metrics">Last 30 days · ${m.checked} checked · ${m.suitable} suitable · ${m.discovered} first found here</small>`;
+}
+
 async function loadBuiltin(){
   const r = await api('sources');
-  $('#builtin').innerHTML = r.builtin.map(s => `<li><span><b>${esc(s.label)}</b><br><small class="src">${esc(s.note)}</small></span>
+  $('#builtin').innerHTML = r.builtin.map(s => `<li><span><b>${esc(s.label)}</b><br><small class="src">${esc(s.note)}</small>${sourceMetrics(s.metrics)}</span>
     <label class="tick"><input type="checkbox" data-src="${esc(s.key)}" ${s.on && r.builtin_enabled ? 'checked' : ''} ${r.builtin_enabled ? '' : 'disabled'}> On</label></li>`).join('')
     + (r.builtin_enabled ? '' : '<li><span>Built-in sources are switched off in the Configuration tab (builtin_sources).</span></li>');
   $('#builtin').onchange = async e => {
@@ -428,8 +473,8 @@ async function loadBuiltin(){
 async function loadFeeds(){
   loadBuiltin();
   const f = await api('feeds');
-  const rows = f.from_config.map(u => `<li><span>${esc(u)}</span><span class="src">from Configuration</span></li>`)
-    .concat(f.from_ui.map(u => `<li><span>${esc(u)}</span><button class="linkbtn" data-delfeed="${esc(u)}">Remove</button></li>`));
+  const rows = f.from_config.map(u => `<li><span>${esc(u)}${sourceMetrics(f.metrics[u])}</span><span class="src">from Configuration</span></li>`)
+    .concat(f.from_ui.map(u => `<li><span>${esc(u)}${sourceMetrics(f.metrics[u])}</span><button class="linkbtn" data-delfeed="${esc(u)}">Remove</button></li>`));
   $('#feedlist').innerHTML = rows.join('') || '<li><span>No sources of your own yet.</span></li>';
 }
 

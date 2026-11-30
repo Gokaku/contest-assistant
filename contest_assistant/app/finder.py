@@ -15,8 +15,10 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import feedparser
 from bs4 import BeautifulSoup
 
+import campaigns
 import entry_rules as rules
 import net
+import prizes
 import store
 from domains import base_domain
 
@@ -98,15 +100,19 @@ CATEGORIES = {
     "vouchers": ("Vouchers", r"gutschein|voucher|einkaufsgutschein|wertgutschein|guthaben|gift ?card"),
     "cash": ("Cash", r"bargeld|in bar\b|\bcash\b|geldgewinn|geldpreis|euro auf die hand"),
     "household": ("Household", r"küchenmaschine|kaffeevollautomat|kaffeemaschine|staubsauger|saugroboter|airfryer|"
-                               r"heißluftfritteuse|grill|waschmaschine|thermomix|mixer|haushalt"),
+                               r"heißluftfritteuse|grill|waschmaschine|geschirrspüler|thermomix|cookit|mixer|haushalt"),
     "mobility": ("Mobility", r"e-bike|ebike|fahrrad|\bauto\b|neuwagen|e-scooter|roller|leasing"),
     "beauty": ("Beauty", r"kosmetik|beauty|parfum|parfüm|pflegeset|make-up|hautpflege|haarpflege"),
     "fashion": ("Fashion", r"mode\b|sneaker|kleidung|fashion|schuhe|handtasche|outfit"),
     "tickets": ("Tickets", r"tickets?\b|konzert|festival|freikarten|eintrittskarten|vip"),
     "family": ("Kids & family", r"spielzeug|kinder|baby|lego|familie|kinderwagen"),
     "food": ("Food & drink", r"lebensmittel|wein|genuss|jahresvorrat|schokolade|\bbier\b|kochbox|grillpaket"),
+    "outdoor": ("Sports & outdoors", r"outdoor|camping|wandern|zelt|schlafsack|kajak|sportausrüstung|kletter"),
+    "tools": ("Tools & garden", r"werkzeug|akkuschrauber|bohrmaschine|hochdruckreiniger|rasenmäher|mähroboter|kettensäge|garten"),
+    "books": ("Books & magazines", prizes.KINDS["books"][1]),
 }
 _CAT_RE = {k: re.compile(v[1], re.I) for k, v in CATEGORIES.items()}
+INTERESTS = {**{k: spec[0] for k, spec in CATEGORIES.items()}, **{k: spec[0] for k, spec in prizes.KINDS.items()}}
 
 PRIZES_RE = re.compile(
     r"(?:verlos\w*|vergeben|gewinne?n?|zu gewinnen)\s+(?:wir\s+|es\s+)?(?:insgesamt\s+)?(\d{1,3})\s*(?:x|×|mal|stück)?\b"
@@ -151,7 +157,7 @@ CTA_RE = re.compile(
 )
 # Sites that only list giveaways from others (or make you register with them). If the add-on doesn't get from
 # there to the organizer's own page, you can't enter – those entries go to "Filtered out".
-DIRECTORIES = {"mitspiel.com", "supergewinne.de", "gewinnspielverzeichnis.de", "mydealz.de"}
+DIRECTORIES = {"mitspiel.com", "supergewinne.de", "gewinnspielverzeichnis.de", "mydealz.de", "gewinnspielbob.de"}
 DIRECTORY_FLAG = "Directory site – you can't enter here (no link to the organizer found)"
 SOCIAL = {"facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "youtube.com", "google.com",
           "whatsapp.com", "pinterest.com", "linkedin.com", "t.me", "apple.com"}
@@ -168,7 +174,7 @@ RULES_TEXT = re.compile(r"teilnahmeberechtigt|teilnahme\s+(?:ab|ist|erfolgt|nur|
 ENTRY_REQUIREMENTS = {rules.PURCHASE, rules.ADDRESS, rules.PHONE}
 HARD_FLAGS = {DIRECTORY_FLAG, *ENTRY_REQUIREMENTS, rules.RISKY_DOMAIN,
               rules.INSTAGRAM_UNVERIFIED, *(label for _, label, pts in RED_FLAGS if pts >= 25)}
-DISCOVERY_VERSION = 1
+DISCOVERY_VERSION = 2
 
 
 def instagram_post(url):
@@ -259,7 +265,8 @@ def answer_hint(text):
 def _result(url):
     return {"score": 20, "flags": [], "good": [], "ends": None, "title": None, "active": "unknown", "daily": False,
             "category": None, "prizes": None, "answer": None, "domain": urlparse(url).hostname, "url_final": url,
-            "via": None, "organizer_url": None, "confirmed": False}
+            "via": None, "organizer_url": None, "confirmed": False, "entry_evidence": {}, "entry_effort": None,
+            "prize_kind": None, "prize_mention": None, "advertised_value": None, "campaign_aliases": []}
 
 
 def _page_content(soup):
@@ -291,7 +298,7 @@ def _linked_terms(content, url):
             section = content.find(id=fragment) if fragment else None
             text = section.get_text(" ", strip=True)[:50_000] if section else ""
             if RULES_TEXT.search(text) or any(rules.text_requirements(text)):
-                texts.append(text)
+                texts.append((urljoin(url, a["href"]), text))
         elif target not in targets:
             targets.append(target)
     for target in targets[:2]:
@@ -305,7 +312,7 @@ def _linked_terms(content, url):
             page = _page_content(BeautifulSoup(r.content, "html.parser"))
             text = page.get_text(" ", strip=True)[:50_000]
             if RULES_TEXT.search(text) or any(rules.text_requirements(text)):
-                texts.append(text)
+                texts.append((r.url, text))
     if has_link and not texts:
         for heading in content.select("h2, h3, h4, summary"):
             if not TERMS_LINK.search(heading.get_text(" ", strip=True)):
@@ -313,14 +320,17 @@ def _linked_terms(content, url):
             section = heading.parent if heading.name == "summary" else heading.find_next_sibling()
             text = section.get_text(" ", strip=True)[:50_000] if section else ""
             if RULES_TEXT.search(text) or any(rules.text_requirements(text)):
-                texts.append(text)
+                texts.append((url, text))
     return texts, has_link
 
 
 def _describe(res, text, terms):
     res["ends"] = parse_end(text) or next((end for t in terms if (end := parse_end(t))), None)
     res["daily"] = bool(DAILY_RE.search(text))
-    res["category"] = detect_category(res["title"], text)
+    res["prize_kind"], res["prize_mention"], res["advertised_value"] = prizes.describe(res["title"], text)
+    res["category"] = detect_category(res["prize_mention"] or res["title"], text)
+    if prizes.VOUCHER.search(res["prize_mention"] or res["title"] or ""):
+        res["category"] = "vouchers"
     res["prizes"] = prize_count(text)
     res["answer"] = answer_hint(text[:20_000])
     if ENDED_RE.search(text) or (res["ends"] and res["ends"] < date.today().isoformat()):
@@ -371,12 +381,16 @@ def _instagram(url, organizer=None):
         res.update(organizer, url_final=url, domain="www.instagram.com", organizer_url=organizer["url_final"])
         res["flags"] = list(organizer["flags"])
         res["good"] = list(organizer["good"])
+        res["entry_evidence"] = dict(organizer["entry_evidence"])
+        res["campaign_aliases"] = [*organizer["campaign_aliases"], organizer["url_final"]]
         if caption:
             caption_info = _result(url)
             _describe(caption_info, caption, [])
             if caption_info["active"] == "ended":
                 res["active"] = "ended"
             _requirements_flags(caption_info, [caption])
+            proof, _ = rules.entry_evidence([(url, caption)])
+            rules.combine_evidence(res["entry_evidence"], proof)
             for flag in caption_info["flags"]:
                 if flag not in res["flags"]:
                     res["flags"].append(flag)
@@ -384,6 +398,7 @@ def _instagram(url, organizer=None):
         res["title"] = caption.strip(' "”“')[:140]
         _describe(res, caption, [])
         _requirements_flags(res, [caption])
+        res["entry_evidence"], _ = rules.entry_evidence([(url, caption)])
         res["confirmed"] = bool(res["active"] != "unknown" and res["ends"] and rules.CONTEST.search(caption) and
                                 rules.SOCIAL_STEPS.search(caption))
         res["score"] = 85
@@ -393,6 +408,11 @@ def _instagram(url, organizer=None):
             res["score"] -= pts
     if res["confirmed"]:
         res["good"].append(rules.INSTAGRAM)
+        res["entry_effort"] = "instagram"
+        res["entry_evidence"]["instagram"] = {
+            "state": "required", "label": rules.INSTAGRAM,
+            "url": url if caption else organizer["url_final"],
+        }
     else:
         res["flags"].append(rules.INSTAGRAM_UNVERIFIED)
     return res
@@ -402,8 +422,13 @@ def _inspect_page(res, content, legal_links):
     url = res["url_final"]
     text = content.get_text(" ", strip=True)[:200_000]
     campaign = bool(rules.CONTEST.search(" ".join((res["title"] or "", text[:10_000]))))
-    has_form, purchase, address, phone = rules.form_requirements(content)
-    terms, has_linked_terms = _linked_terms(content, url) if campaign else ([], False)
+    has_form, purchase, address, phone, form_fields = rules.form_requirements(content)
+    term_documents, has_linked_terms = _linked_terms(content, url) if campaign else ([], False)
+    terms = [copy for _, copy in term_documents]
+    if campaign:
+        res["entry_evidence"], res["entry_effort"] = rules.entry_evidence(
+            [(url, text[:50_000]), *term_documents], has_form, form_fields,
+        )
     _describe(res, text, terms)
     links = " ".join(f"{a.get_text(' ', strip=True)} {a['href']}"
                      for a in content.find_all("a", href=True, limit=2000)).lower()[:200_000]
@@ -521,12 +546,17 @@ def _analyze(url, suggested, follow, seen, organizer=None):
     has_form, social_entry = _inspect_page(res, content, legal_links)
 
     restricted_entry = None
+    if has_form and social_entry:
+        posts = [target for target in _candidate_links(content, r.url) if instagram_post(target)]
+        if len(posts) == 1:
+            res["campaign_aliases"].extend(posts)
     if follow and not has_form and res["active"] != "ended":
         here = base_domain(res["domain"])
-        community = here == MYDEALZ
-        if community:
+        community = here == MYDEALZ or here == "gewinnspielbob.de"
+        if here == MYDEALZ:
             content = content.select_one("[data-t='thread-description'], .userHtml, article") or content
-        for target in _candidate_links(content, r.url, community):
+        targets = _candidate_links(content, r.url, community)
+        for target in targets:
             if len(seen) >= 6:
                 break
             context = None
@@ -534,6 +564,12 @@ def _analyze(url, suggested, follow, seen, organizer=None):
                 context = dict(res, confirmed=True)
             inner = _analyze(target, (), follow - 1, seen, context)
             if here not in DIRECTORIES:
+                rules.combine_evidence(inner["entry_evidence"], res["entry_evidence"])
+                if inner["entry_effort"] in (None, "form") and res["entry_effort"]:
+                    inner["entry_effort"] = res["entry_effort"]
+                if not inner["prize_kind"] and not inner["prize_mention"]:
+                    for field in ("prize_kind", "prize_mention", "advertised_value", "category"):
+                        inner[field] = res[field] or inner[field]
                 same_site = base_domain(inner["domain"]) == here
                 inherited = HARD_FLAGS if same_site else ENTRY_REQUIREMENTS
                 requirements = res["flags"]
@@ -545,6 +581,8 @@ def _analyze(url, suggested, follow, seen, organizer=None):
                     inner["confirmed"] = False
                 if inner["url_final"] != res["url_final"]:
                     inner["organizer_url"] = res["url_final"]
+                    if len(targets) == 1 and inner["confirmed"] and res["ends"] and res["prize_kind"]:
+                        inner["campaign_aliases"].append(res["url_final"])
                 if not restricted_entry and set(inner["flags"]) & ENTRY_REQUIREMENTS:
                     restricted_entry = inner
             inner["via"] = r.url
@@ -564,19 +602,31 @@ def analyze(url, follow=True, suggested=()):
         res["score"] = min(res["score"], 45)
     if set(res["flags"]) & HARD_FLAGS:
         res["score"] = min(res["score"], 20)
+    findings = set(res["flags"] + res["good"])
+    for key in rules.CHECKS:
+        if rules.CHECK_LABELS[key][0] in findings and res["entry_evidence"].get(key, {}).get("state") != "required":
+            res["entry_evidence"].pop(key, None)
     res["score"] = max(0, res["score"])
     return res
 
 
 def _classification(analysis, title, cfg, manual):
-    category = detect_category(analysis["title"], "") or detect_category(title, "") or analysis["category"]
+    category = analysis["category"] or detect_category(title, "")
+    if not analysis["category"] and prizes.VOUCHER.search(title):
+        category = "vouchers"
+    analysis["category"] = category
+    kind = analysis["prize_kind"] or prizes.describe(title)[0]
+    if category == "vouchers":
+        analysis["prize_kind"] = kind = None
     blocked = [w for w in (cfg.get("blocked_words") or []) if w and w.lower() in title.lower()]
-    disliked = category in (store.get_setting("dislikes", []) or [])
+    likes = store.get_setting("interests", []) or []
+    dislikes = store.get_setting("dislikes", []) or []
+    disliked = prizes.preference(category, kind, likes, dislikes) < 0
     flags = list(analysis["flags"])
     if blocked:
         flags.append("Blocked word: " + ", ".join(blocked))
     if disliked:
-        flags.append("Not interested: " + CATEGORIES[category][0])
+        flags.append("Not interested: " + INTERESTS[kind if kind in dislikes else category])
     if analysis["active"] == "ended":
         status = "expired"
     elif set(flags) & HARD_FLAGS or (not manual and (
@@ -602,29 +652,46 @@ def _retry_source(row, suggested):
             any(urlparse(source["url"]).hostname == row["source"] for source in BUILTIN_SOURCES))
 
 
+def _campaign_keys(url, analysis=None):
+    if analysis is None:
+        return {campaigns.key(url)}
+    return {campaigns.key(link) for link in (url, analysis["url_final"], *analysis["campaign_aliases"])}
+
+
+def _discovery_details(analysis, title):
+    kind = None if analysis["category"] == "vouchers" else analysis["prize_kind"] or prizes.describe(title)[0]
+    return (kind, analysis["prize_mention"], analysis["advertised_value"],
+            json.dumps(analysis["entry_evidence"], ensure_ascii=False), analysis["entry_effort"])
+
+
 def _replace_analysis(row, a, cfg):
     title = a["title"] or row["title"]
     status, category, flags = _classification(a, title, cfg, row["source"] == "manual")
     final = a["url_final"]
-    updated = store.x(
-        "UPDATE giveaways SET url_final=?,domain=?,title=?,ends=?,score=?,flags=?,good=?,status=?,active=?,"
-        "checked_at=?,daily=MAX(daily,?),category=?,prizes=?,answer=COALESCE(?,answer),organizer_url=?,discovery_version=? "
-        "WHERE id=? AND status=? AND checked_at IS ? "
-        "AND NOT EXISTS (SELECT 1 FROM giveaways AS other WHERE (other.url=? OR other.url_final=?) AND other.id!=?)",
-        (final, a["domain"], title, a["ends"] or (row["ends"] if final == row["url_final"] else None),
-         a["score"], flags,
-         json.dumps(a["good"], ensure_ascii=False), status, a["active"], time.time(), int(a["daily"]),
-         category, a["prizes"], a["answer"], a["organizer_url"], DISCOVERY_VERSION,
-         row["id"], row["status"], row["checked_at"], final, final, row["id"]),
-    )
-    if updated is not None:
-        return status == "new"
-    store.x("UPDATE giveaways SET status='filtered', score=MIN(score,20), flags=?, discovery_version=?, checked_at=? "
-            "WHERE id=? AND status=? AND checked_at IS ? "
-            "AND EXISTS (SELECT 1 FROM giveaways AS other WHERE (other.url=? OR other.url_final=?) AND other.id!=?)",
-            (json.dumps(["Already listed at the organizer's link"]), DISCOVERY_VERSION, time.time(),
-             row["id"], row["status"], row["checked_at"], final, final, row["id"]))
-    return False
+    keys = _campaign_keys(row["url"], a)
+    with store.transaction() as conn:
+        other = store.campaign_match(conn, keys, except_id=row["id"])
+        if other:
+            moved = conn.execute("UPDATE giveaways SET duplicate_of=?,checked_at=? WHERE id=? AND status=? "
+                                 "AND checked_at IS ? AND entered_at IS NULL AND duplicate_of IS NULL",
+                                 (other["id"], time.time(), row["id"], row["status"], row["checked_at"]))
+            if moved.rowcount:
+                store.move_campaign_links(conn, row["id"], other["id"])
+                store.link_campaign(conn, keys, other["id"])
+            return other["id"], False
+        updated = conn.execute(
+            "UPDATE giveaways SET url_final=?,domain=?,title=?,ends=?,score=?,flags=?,good=?,status=?,active=?,"
+            "checked_at=?,daily=MAX(daily,?),category=?,prizes=?,answer=COALESCE(?,answer),organizer_url=?,discovery_version=?,"
+            "prize_kind=?,prize_mention=?,advertised_value=?,entry_evidence=?,entry_effort=? "
+            "WHERE id=? AND status=? AND checked_at IS ? AND duplicate_of IS NULL",
+            (final, a["domain"], title, a["ends"] or (row["ends"] if final == row["url_final"] else None),
+             a["score"], flags, json.dumps(a["good"], ensure_ascii=False), status, a["active"], time.time(), int(a["daily"]),
+             category, a["prizes"], a["answer"], a["organizer_url"], DISCOVERY_VERSION,
+             *_discovery_details(a, title), row["id"], row["status"], row["checked_at"]),
+        )
+        if updated.rowcount:
+            store.link_campaign(conn, keys, row["id"])
+    return row["id"], bool(updated.rowcount and status == "new")
 
 
 def add(url, title=None, source="manual", cfg=None, manual=False, answer=None, suggested=()):
@@ -635,7 +702,7 @@ def add(url, title=None, source="manual", cfg=None, manual=False, answer=None, s
             return None, False
     except ValueError:
         return None, False
-    existing = store.q("SELECT * FROM giveaways WHERE url=? OR url_final=?", (url, url), one=True)
+    existing = store.find_campaign(url)
     if existing and not _retry_source(existing, suggested):
         return existing["id"], False
 
@@ -645,31 +712,42 @@ def add(url, title=None, source="manual", cfg=None, manual=False, answer=None, s
             store.x("UPDATE giveaways SET checked_at=? WHERE id=? AND status=? AND checked_at IS ?",
                     (time.time(), existing["id"], existing["status"], existing["checked_at"]))
             return existing["id"], False
-        return existing["id"], _replace_analysis(existing, a, cfg)
+        return _replace_analysis(existing, a, cfg)
     if source and base_domain(source) == MYDEALZ and a["confirmed"]:
         title = a["title"] or title
-    title = title or a["title"] or a["domain"] or url
-    title = title[:200]
+    title = (title or a["title"] or a["domain"] or url)[:200]
     status, category, flags = _classification(a, title, cfg, manual)
     # Let an older mydealz fallback be retried if the RSS feed later supplies the organizer link.
     version = 0 if base_domain(a["domain"]) == MYDEALZ else DISCOVERY_VERSION
-    final = a["url_final"]
-    gid = store.x(
-        "INSERT INTO giveaways(url,url_final,title,source,domain,ends,score,flags,good,status,found_at,"
-        "active,checked_at,daily,category,prizes,answer,organizer_url,discovery_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? "
-        "WHERE NOT EXISTS (SELECT 1 FROM giveaways WHERE url IN (?,?) OR url_final IN (?,?))",
-        (url, final, title, source, a["domain"], a["ends"], a["score"], flags,
-         json.dumps(a["good"], ensure_ascii=False), status, time.time(), a["active"], time.time(),
-         int(a["daily"]), category, a["prizes"], answer or a["answer"], a["organizer_url"], version,
-         url, final, url, final),
-    )
-    return gid, bool(gid and status == "new")
+    keys = _campaign_keys(url, a)
+    with store.transaction() as conn:
+        other = store.campaign_match(conn, keys)
+        if other:
+            store.link_campaign(conn, keys, other["id"])
+        else:
+            gid = conn.execute(
+                "INSERT INTO giveaways(url,url_final,title,source,domain,ends,score,flags,good,status,found_at,"
+                "active,checked_at,daily,category,prizes,answer,organizer_url,discovery_version,prize_kind,prize_mention,"
+                "advertised_value,entry_evidence,entry_effort) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (url, a["url_final"], title, source, a["domain"], a["ends"], a["score"], flags,
+                 json.dumps(a["good"], ensure_ascii=False), status, time.time(), a["active"], time.time(),
+                 int(a["daily"]), category, a["prizes"], answer or a["answer"], a["organizer_url"], version,
+                 *_discovery_details(a, title)),
+            ).lastrowid
+            store.link_campaign(conn, keys, gid)
+    if other:
+        # If both methods are corroborated, prefer the organizer's own entry form.
+        if (other["status"] == "new" and not other["entered_at"] and other["entry_effort"] == "instagram" and
+                status == "new" and a["entry_effort"] == "form" and rules.established(a["url_final"])):
+            _replace_analysis(store._row(other), a, cfg)
+        return other["id"], False
+    return gid, status == "new"
 
 
 def refilter_directories():
     """Filter known directory and .gratis domains already in the New list."""
     moved = 0
-    for g in store.q("SELECT id, domain, flags FROM giveaways WHERE status='new'"):
+    for g in store.q("SELECT id, domain, flags FROM giveaways WHERE status='new' AND duplicate_of IS NULL"):
         flag = None
         if base_domain(g["domain"]) in DIRECTORIES:
             flag = DIRECTORY_FLAG
@@ -686,7 +764,7 @@ def refilter_directories():
 def recheck(limit=40, max_age_h=20, cfg=None):
     """Refresh participation checks on New tickets and check whether entered giveaways have ended."""
     rows = store.q(
-        "SELECT * FROM giveaways WHERE status IN ('new','entered') AND active != 'ended' "
+        "SELECT * FROM giveaways WHERE status IN ('new','entered') AND active != 'ended' AND duplicate_of IS NULL "
         "AND (checked_at IS NULL OR checked_at < ? OR (status='new' AND discovery_version < ?)) "
         "ORDER BY checked_at LIMIT ?",
         (time.time() - max_age_h * 3600, DISCOVERY_VERSION, limit))
@@ -754,6 +832,10 @@ BUILTIN_SOURCES = [
      "note": "Retailer announcements about hardware giveaways", "contest_posts": True},
     {"key": "hardwareluxx", "label": "Hardwareluxx Gewinnspiele",
      "url": "https://www.hardwareluxx.de/index.php/tags/gewinnspiel.html", "note": "Hardware giveaways and advent calendar"},
+    {"key": "kaufland", "label": "Kaufland Gewinnspiele", "url": "https://filiale.kaufland.de/highlights/gewinnspiele.html",
+     "note": "Retailer listings for household, leisure and other prizes"},
+    {"key": "lidl", "label": "Lidl Gewinnspiele", "url": "https://www.lidl.de/c/lidl-gewinnspiele/s10019702",
+     "note": "Retailer listings for seasonal prizes"},
     # Google News search feeds were left out on purpose: their links are opaque Google redirects that
     # can only be resolved through an internal Google API, so the add-on couldn't check the real page.
 ]
@@ -843,7 +925,7 @@ def read_source(url):
             if source.get("contest_posts") and not rules.CONTEST.search(title):
                 continue
             suggested = ()
-            if source.get("key") == "mydealz":
+            if source.get("key") == "mydealz" or base_domain(urlparse(resp.url).hostname) == "gewinnspielbob.de":
                 body = " ".join([item.get("summary") or "", *(part["value"] for part in item.get("content", []))])
                 description = BeautifulSoup(body, "html.parser")
                 suggested = tuple(_candidate_links(description, link, community=True))
@@ -859,24 +941,41 @@ def run(cfg):
         return {"note": "No sources switched on", **recheck(cfg=cfg)}
     found = new = analysed = 0
     groups = []
+    observations = {}
+    likes = store.get_setting("interests", []) or []
+    dislikes = store.get_setting("dislikes", []) or []
+
+    def rank(entry):
+        category = detect_category(entry.title, "")
+        if prizes.VOUCHER.search(entry.title):
+            category = "vouchers"
+        kind, _, _ = prizes.describe(entry.title)
+        return (prizes.preference(category, kind, likes, dislikes), prizes.priority(category, kind))
+
+    # Give each source a turn in the search budget, with organizer sources first.
+    directories = {s["url"] for s in BUILTIN_SOURCES if base_domain(urlparse(s["url"]).hostname) in DIRECTORIES}
+    sources.sort(key=lambda src: src in directories)
     for src in sources:
         try:
             entries, _kind = read_source(src)
         except Exception as e:  # noqa: BLE001
             log.warning("Source %s failed: %s", src, e)
+            store.record_source_scan(src, error=type(e).__name__)
             continue
-        source = urlparse(src).hostname
-        entries.sort(key=lambda e: detect_category(e.title, "") != "tech")
-        groups.append([(source, entry) for entry in entries])
+        store.record_source_scan(src, entries=len(entries))
+        entries.sort(key=rank, reverse=True)
+        groups.append([(src, entry) for entry in entries])
     for group in zip_longest(*groups):
         for item in filter(None, group):
             if analysed >= MAX_NEW_PER_RUN:
                 break
-            source, entry = item
+            src, entry = item
+            source = urlparse(src).hostname
             try:
                 link = unwrap(entry.link)
-                existing = store.q("SELECT * FROM giveaways WHERE url=? OR url_final=?", (link, link), one=True)
+                existing = store.find_campaign(link)
                 if existing and not _retry_source(existing, entry.suggested):
+                    observations.setdefault((src, existing["id"]), False)
                     continue
                 analysed += 1
                 gid, is_new = add(link, entry.title, source=source, cfg=cfg, answer=entry.answer,
@@ -885,6 +984,7 @@ def run(cfg):
                 log.exception("Couldn't check an entry from %s", source)
                 continue
             if gid:
+                observations[(src, gid)] = is_new or observations.get((src, gid), False)
                 found += 1
             if is_new:
                 new += 1
@@ -892,6 +992,7 @@ def run(cfg):
         if analysed >= MAX_NEW_PER_RUN:
             break
     log.info("Search done: %s checked, %s new", found, new)
+    store.record_source_giveaways(observations)
     return {"checked": found, "new": new, **recheck(cfg=cfg)}
 
 

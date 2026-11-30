@@ -158,7 +158,7 @@ def match_giveaway(sender_addr, subject, text, links, statuses=("entered", "won"
        entered this is too loose (a brand like "bild" is also an ordinary word), so they need a domain match.
     """
     marks = ",".join("?" * len(statuses))
-    entered = store.q(f"SELECT id, title, domain, status FROM giveaways WHERE status IN ({marks}) "
+    entered = store.q(f"SELECT id, title, domain, status FROM giveaways WHERE status IN ({marks}) AND duplicate_of IS NULL "
                       "ORDER BY CASE status WHEN 'entered' THEN 0 WHEN 'won' THEN 1 ELSE 2 END, "
                       "COALESCE(entered_at, found_at) DESC", tuple(statuses))
     doms = ({base_domain(sender_addr.split("@")[-1])} | {base_domain(urlparse(u).hostname) for u in links[:200]}) \
@@ -257,6 +257,7 @@ def record_sender(name, addr, msg, verified):
         return      # gmail.com & co. aren't one sender – every account holder could change "their" links
     gid = None
     for g in store.q("SELECT id, domain FROM giveaways WHERE status IN ('entered','won','expired','new','ignored','filtered') "
+                     "AND duplicate_of IS NULL "
                      "ORDER BY CASE status WHEN 'entered' THEN 0 WHEN 'won' THEN 1 ELSE 2 END"):
         if base_domain(g["domain"]) == dom:
             gid = g["id"]

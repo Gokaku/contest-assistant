@@ -12,6 +12,7 @@ Finds legit giveaways, helps you enter them in seconds and tells you when you've
 3. **Start** the add-on and open **Contests** in the sidebar.
 4. Under **Setup**:
    - **Giveaway sources:** built-in retailer and directory sources are on by default and can be switched off individually. You can also add your own feeds or listing pages.
+   - Find [RSS feeds and search templates](https://github.com/Gokaku/contest-assistant#rss-feeds-und-suchvorlagen) for bikes, household equipment, outdoor gear, tools and electronics.
    - **Inbox:** tap **Test connection**.
    - **Fill in bookmark:** add it to your browser.
 

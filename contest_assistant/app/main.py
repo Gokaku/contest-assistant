@@ -19,6 +19,7 @@ import finder
 import mailwatch
 import net
 import notify
+import prizes
 import reminders
 import store
 import userscript
@@ -163,34 +164,48 @@ def fonts(name):
     return send_from_directory(os.path.join(HERE, "static", "fonts"), name, max_age=31536000)
 
 
+def _new_giveaways(likes, dislikes):
+    options = store.q("SELECT id,category,prize_kind,advertised_value,entry_effort,ends,prizes,score,good "
+                      "FROM giveaways WHERE status='new' AND duplicate_of IS NULL")
+    learned = store.learned_preferences()
+    for g in options:
+        g["interest"] = prizes.preference(g["category"], g["prize_kind"], likes, dislikes) > 0
+        g["priority"] = prizes.priority(g["category"], g["prize_kind"], g["advertised_value"], g["entry_effort"], learned)
+        if entry_rules.OFFICIAL in g["good"]:
+            g["priority"] += 3
+    options.sort(key=lambda g: (not g["interest"], -g["priority"], g["ends"] or "9999-12-31",
+                                -(g["prizes"] or 1), -(g["score"] or 0), g["id"]))
+    selected = options[:300]
+    if not selected:
+        return []
+    ids = [g["id"] for g in selected]
+    marks = ",".join("?" * len(ids))
+    rows = {g["id"]: g for g in store.q(
+        f"SELECT * FROM giveaways WHERE id IN ({marks}) AND status='new' AND duplicate_of IS NULL", tuple(ids))}
+    return [dict(rows[g["id"]], interest=g["interest"]) for g in selected if g["id"] in rows]
+
+
 @app.get("/api/giveaways")
 def list_giveaways():
     status = request.args.get("status", "new")
+    likes = set(store.get_setting("interests", []) or []) & finder.INTERESTS.keys()
+    dislikes = set(store.get_setting("dislikes", []) or []) & finder.INTERESTS.keys()
+    if status == "new":
+        return jsonify(with_open(_new_giveaways(likes, dislikes)))
     statuses = ("filtered", "ignored") if status == "filtered" else (status,)
-    likes = [c for c in (store.get_setting("interests", []) or []) if c in finder.CATEGORIES]
-    args = list(statuses)
-    if status in ("entered", "won"):
-        order = "entered_at DESC"
-    else:
-        # Explicit interests come first. On New tickets, prioritize hardware and retailer campaigns.
-        like_marks = ",".join("?" * len(likes)) or "''"
-        order = f"CASE WHEN category IN ({like_marks}) THEN 0 ELSE 1 END, "
-        if status == "new":
-            order += "CASE WHEN category='tech' THEN 0 ELSE 1 END, CASE WHEN good LIKE ? THEN 0 ELSE 1 END, "
-        args += likes
-        if status == "new":
-            args.append(f'%"{entry_rules.OFFICIAL}"%')
-        order += "CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends ASC, COALESCE(prizes,1) DESC, score DESC"
+    order = ("entered_at DESC" if status in ("entered", "won")
+             else "CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends ASC, COALESCE(prizes,1) DESC, score DESC")
     marks = ",".join("?" * len(statuses))
-    rows = store.q(f"SELECT * FROM giveaways WHERE status IN ({marks}) ORDER BY {order} LIMIT 300", tuple(args))
+    rows = store.q(f"SELECT * FROM giveaways WHERE status IN ({marks}) AND duplicate_of IS NULL ORDER BY {order} LIMIT 300",
+                   statuses)
     for g in rows:
-        g["interest"] = g.get("category") in likes
+        g["interest"] = prizes.preference(g["category"], g["prize_kind"], likes, dislikes) > 0
     return jsonify(with_open(rows))
 
 
 @app.get("/api/giveaways/<int:gid>")
 def get_giveaway(gid):
-    g = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
+    g = store.q("SELECT * FROM giveaways WHERE id=?", (store.giveaway_id(gid),), one=True)
     return (jsonify(with_open(g)), 200) if g else (jsonify({"error": "not found"}), 404)
 
 
@@ -212,17 +227,24 @@ def add_giveaway():
 
 @app.post("/api/giveaways/<int:gid>/status")
 def set_status(gid):
-    status = body().get("status")
-    if status not in STATUSES:
+    data = body()
+    status = data.get("status")
+    reason = data.get("reason")
+    if not isinstance(status, str) or status not in STATUSES:
         abort(400)
+    if reason is not None and (status != "ignored" or not isinstance(reason, str) or reason not in prizes.FEEDBACK):
+        abort(400)
+    gid = store.giveaway_id(gid)
     now = time.time()
     if status == "entered":
         store.x("UPDATE giveaways SET status=?, entered_at=COALESCE(entered_at, ?), "
                 "last_entry_at=COALESCE(last_entry_at, ?), entries=MAX(entries, 1) WHERE id=?",
                 (status, now, now, gid))
     elif status == "new":
-        store.x("UPDATE giveaways SET status=?, entered_at=NULL, last_entry_at=NULL, entries=0, result='open' "
+        store.x("UPDATE giveaways SET status=?, entered_at=NULL, last_entry_at=NULL, entries=0, result='open', ignore_reason=NULL "
                 "WHERE id=?", (status, gid))
+    elif status == "ignored":
+        store.x("UPDATE giveaways SET status=?, ignore_reason=? WHERE id=?", (status, reason, gid))
     else:
         store.x("UPDATE giveaways SET status=? WHERE id=?", (status, gid))
     notify.update_sensors()
@@ -365,34 +387,45 @@ def sender_status(domain):
 
 @app.get("/api/interests")
 def get_interests():
-    return jsonify({"categories": [{"key": k, "label": v[0]} for k, v in finder.CATEGORIES.items()],
-                    "likes": store.get_setting("interests", []), "dislikes": store.get_setting("dislikes", [])})
+    return jsonify({"categories": [{"key": k, "label": label} for k, label in finder.INTERESTS.items()],
+                    "likes": store.get_setting("interests", []), "dislikes": store.get_setting("dislikes", []),
+                    "learned_count": store.q(
+                        "SELECT COUNT(*) AS n FROM giveaways WHERE status='ignored' AND ignore_reason IS NOT NULL "
+                        "AND duplicate_of IS NULL", one=True)["n"]})
 
 
 @app.post("/api/interests")
 def set_interests():
     b = body()
-    likes = [c for c in b.get("likes", []) if c in finder.CATEGORIES]
-    dislikes = [c for c in b.get("dislikes", []) if c in finder.CATEGORIES and c not in likes]
-    store.set_setting("interests", likes)
-    store.set_setting("dislikes", dislikes)
-    # apply right away: new giveaways you don't want move to "Filtered out", and back if you change your mind
-    if dislikes:
-        marks = ",".join("?" * len(dislikes))
-        store.x(f"UPDATE giveaways SET status='filtered' WHERE status='new' AND category IN ({marks})", tuple(dislikes))
-    for g in store.q("SELECT id, category, flags FROM giveaways WHERE status='filtered' AND flags LIKE '%Not interested%'"):
-        if g["category"] not in dislikes:
-            flags = [f for f in g["flags"] if not f.startswith("Not interested")]
-            if not set(flags) & (finder.HARD_FLAGS | {entry_rules.NOT_CONFIRMED}) and not any(
-                    flag.startswith("Blocked word:") for flag in flags):
-                store.x("UPDATE giveaways SET status='new', flags=? WHERE id=? AND status='filtered' AND score>=?",
-                        (json.dumps(flags, ensure_ascii=False), g["id"], int(config.options().get("min_score", 60))))
-    for g in store.q("SELECT id, category, flags FROM giveaways WHERE status='filtered'"):
-        if g["category"] in dislikes and not any(f.startswith("Not interested") for f in g["flags"]):
-            store.x("UPDATE giveaways SET flags=? WHERE id=?",
-                    (json.dumps(g["flags"] + ["Not interested: " + finder.CATEGORIES[g["category"]][0]],
-                                ensure_ascii=False), g["id"]))
+    likes = [c for c in b.get("likes", []) if isinstance(c, str) and c in finder.INTERESTS]
+    dislikes = [c for c in b.get("dislikes", []) if isinstance(c, str) and c in finder.INTERESTS and c not in likes]
+    min_score = int(config.options().get("min_score", 60))
+    with store.transaction() as conn:
+        for key, value in (("interests", likes), ("dislikes", dislikes)):
+            conn.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (key, json.dumps(value)))
+        rows = store.q("SELECT id,category,prize_kind,status,active,score,flags FROM giveaways "
+                       "WHERE status IN ('new','filtered') AND duplicate_of IS NULL")
+        for g in rows:
+            status = g["status"]
+            flags = [f for f in g["flags"] if not f.startswith("Not interested: ")]
+            if prizes.preference(g["category"], g["prize_kind"], likes, dislikes) < 0:
+                status = "filtered"
+                flags.append("Not interested: " + finder.INTERESTS[g["prize_kind"] if g["prize_kind"] in dislikes else g["category"]])
+            elif len(flags) != len(g["flags"]) and (g["score"] or 0) >= min_score and g["active"] != "ended" and not (
+                    set(flags) & (finder.HARD_FLAGS | {entry_rules.NOT_CONFIRMED}) or
+                    any(flag.startswith("Blocked word:") for flag in flags)):
+                status = "new"
+            if status != g["status"] or flags != g["flags"]:
+                conn.execute("UPDATE giveaways SET status=?,flags=? WHERE id=?",
+                             (status, json.dumps(flags, ensure_ascii=False), g["id"]))
     notify.update_sensors()
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/interests/feedback")
+def clear_feedback():
+    store.x("UPDATE giveaways SET ignore_reason=NULL WHERE ignore_reason IS NOT NULL")
     return jsonify({"ok": True})
 
 
@@ -500,9 +533,9 @@ def apply_report(r):
         # the page must belong to that giveaway – a stale or wrong id never marks something else
         if g and dom and _base(g["domain"]) == dom:
             store.mark_entered(g["id"], at)
-            return g["id"]
+            return store.giveaway_id(g["id"])
     if dom:
-        g = store.q("SELECT id, domain FROM giveaways WHERE status IN ('new','entered','filtered','ignored') "
+        g = store.q("SELECT id, domain FROM giveaways WHERE status IN ('new','entered','filtered','ignored') AND duplicate_of IS NULL "
                     "ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'entered' THEN 1 ELSE 2 END, found_at DESC")
         for row in g:
             if _base(row["domain"]) == dom:
@@ -612,7 +645,10 @@ def _list_setting(key):
 
 @app.get("/api/feeds")
 def get_feeds():
-    return jsonify(_list_setting("feeds"))
+    result = _list_setting("feeds")
+    metrics = store.source_metrics()
+    result["metrics"] = {url: metrics[url] for url in result["from_config"] + result["from_ui"] if url in metrics}
+    return jsonify(result)
 
 
 @app.post("/api/feeds")
@@ -643,8 +679,9 @@ def remove_feed():
 def get_sources():
     off = set(store.get_setting("sources_off", []) or [])
     builtin_on = config.options().get("builtin_sources", True) is not False
+    metrics = store.source_metrics()
     return jsonify({"builtin_enabled": builtin_on,
-                    "builtin": [dict(s, on=s["key"] not in off) for s in finder.BUILTIN_SOURCES]})
+                    "builtin": [dict(s, on=s["key"] not in off, metrics=metrics.get(s["url"])) for s in finder.BUILTIN_SOURCES]})
 
 
 @app.post("/api/sources/<key>")

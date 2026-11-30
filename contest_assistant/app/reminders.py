@@ -14,13 +14,13 @@ def _titles(rows, n=3):
 def new_found(cfg, count):
     if not count or not cfg.get("notify_new_giveaways", True):
         return
-    rows = store.q("SELECT title FROM giveaways WHERE status='new' ORDER BY found_at DESC LIMIT ?", (count,))
+    rows = store.q("SELECT title FROM giveaways WHERE status='new' AND duplicate_of IS NULL ORDER BY found_at DESC LIMIT ?", (count,))
     notify.send(f"🎁 {count} new giveaway{'s' if count != 1 else ''}", _titles(rows), tag="new")
 
 
 def ending_soon():
     """Once per giveaway: it ends today or tomorrow and you haven't entered yet."""
-    rows = store.q("SELECT id, title, ends FROM giveaways WHERE status='new' AND reminded=0 AND ends IS NOT NULL "
+    rows = store.q("SELECT id, title, ends FROM giveaways WHERE status='new' AND duplicate_of IS NULL AND reminded=0 AND ends IS NOT NULL "
                    "AND ends BETWEEN date('now','localtime') AND date('now','localtime','+1 day') ORDER BY ends")
     if not rows:
         return

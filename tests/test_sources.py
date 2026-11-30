@@ -337,3 +337,76 @@ def test_instagram_post_needs_public_caption_or_official_rules(fin, monkeypatch)
     gid, new = finder.add(unverified, cfg={"min_score": 0}, manual=True)
     assert not new and finder.rules.INSTAGRAM_UNVERIFIED in store.q(
         "SELECT flags FROM giveaways WHERE id=?", (gid,), one=True)["flags"]
+
+
+def test_prize_value_and_evidence_cite_organizer_rules(fin, monkeypatch):
+    finder, store = fin
+    url = "https://shop.example/gewinnspiel"
+    rules_url = "https://shop.example/regeln"
+    page = giveaway("Hauptgewinn: ein Saugroboter im Wert von 1.299,99 €.")
+    page = page.replace("Grafikkarte gewinnen", "Sommer-Gewinnspiel").replace("Grafikkarten-Gewinnspiel", "Gewinnspiel")
+    mock_pages(finder, monkeypatch, {
+        url: (200, page), rules_url: (200, "Teilnahme kostenlos. Kein Kauf erforderlich."),
+    })
+    gid, new = finder.add(url, source="feed.example")
+    ticket = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
+    assert new and ticket["prize_kind"] == "appliances" and ticket["advertised_value"] == 1299.99
+    assert "Saugroboter" in ticket["prize_mention"]
+    proof = ticket["entry_evidence"]
+    assert proof["purchase"]["url"] == rules_url and "Kein Kauf" in proof["purchase"]["excerpt"]
+    assert proof["address"]["state"] == "observed" and proof["address"]["url"] == url
+    assert ticket["prize_value"] is None
+
+
+def test_sources_share_one_campaign_and_keep_different_campaign_ids(fin, monkeypatch):
+    finder, store = fin
+    first, second = "https://first.example/feed", "https://second.example/feed"
+    direct = "https://shop.example/gewinnspiel?key=one"
+    tracked = direct + "&utm_campaign=promo"
+    other = "https://shop.example/gewinnspiel?key=two"
+    feeds = {
+        first: [tracked, direct], second: [direct, other],
+    }
+    pages = {tracked: (200, giveaway()), other: (200, giveaway())}
+    for source, links in feeds.items():
+        items = "".join(f"<item><title>Grafikkarte</title><link>{link.replace('&', '&amp;')}</link></item>"
+                        for link in links)
+        pages[source] = (200, f"<rss version='2.0'><channel><title>Feed</title>{items}</channel></rss>")
+    seen = mock_pages(finder, monkeypatch, pages)
+    monkeypatch.setattr(finder.time, "sleep", lambda _: None)
+    assert finder.run({"builtin_sources": False, "feeds": [first, second]})["new"] == 2
+    assert store.q("SELECT url_final FROM giveaways ORDER BY id") == [{"url_final": tracked}, {"url_final": other}]
+    assert direct not in seen
+    metrics = store.source_metrics()
+    assert (metrics[first]["checked"], metrics[first]["suitable"], metrics[first]["discovered"]) == (1, 1, 1)
+    assert (metrics[second]["checked"], metrics[second]["suitable"], metrics[second]["discovered"]) == (2, 2, 1)
+
+
+def test_official_entry_form_reuses_instagram_campaign(fin, monkeypatch):
+    finder, store = fin
+    organizer = "https://www.caseking.de/ssd-gewinnspiel"
+    post = "https://www.instagram.com/p/Prize123/"
+    promo = giveaway().replace("</main>", f'<p>Kommentiere den Beitrag auf Instagram.</p><a href="{post}">'
+                                            "Zum Instagram-Gewinnspiel</a></main>")
+    caption = """<meta property="og:description" content='1 likes - caseking.de on January 1, 2027:
+                "SSD Gewinnspiel. Folge uns. Teilnahmeschluss: 31.12.2099."'>"""
+    mock_pages(finder, monkeypatch, {post: (200, caption), organizer: (200, promo)})
+    gid, new = finder.add(post, source="feed.example")
+    assert new and finder.add(organizer, source="retailer.example") == (gid, False)
+    assert store.q("SELECT url_final,entry_effort FROM giveaways") == [{"url_final": organizer, "entry_effort": "form"}]
+
+
+def test_existing_campaign_deduplication_preserves_entered_history(fin):
+    finder, store = fin
+    base = "https://shop.example/gewinnspiel"
+    with sqlite3.connect(store.DB_PATH) as conn:
+        conn.executescript(store.SCHEMA)
+        for variant, status, entered in (("", "entered", 1), ("?utm_source=blog", "new", None),
+                                         ("?utm_source=mail", "won", 2)):
+            conn.execute("INSERT INTO giveaways(url,url_final,title,status,entered_at) VALUES(?,?,?,?,?)",
+                         (base + variant, base + variant, "SSD Giveaway", status, entered))
+    tickets = store.q("SELECT id,status,duplicate_of FROM giveaways ORDER BY id")
+    assert tickets == [{"id": 1, "status": "entered", "duplicate_of": None},
+                       {"id": 2, "status": "new", "duplicate_of": 3},
+                       {"id": 3, "status": "won", "duplicate_of": None}]
+    assert store.find_campaign(base)["id"] == 3

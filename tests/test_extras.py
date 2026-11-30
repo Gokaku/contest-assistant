@@ -90,6 +90,41 @@ def test_interests_sort_and_filter(page, app_url, env):
     requests.post(app_url + "api/interests", json={"likes": [], "dislikes": []})
 
 
+def test_prize_feedback_changes_order_and_can_be_cleared(page, app_url, env):
+    a = ins(env, title="Saugroboter A", category="household", prize_kind="appliances")
+    b = ins(env, title="Saugroboter B", category="household", prize_kind="appliances")
+    c = ins(env, title="Saugroboter C", category="household", prize_kind="appliances",
+            advertised_value=450,
+            entry_evidence=json.dumps({"purchase": {"label": "Organizer says no purchase is required",
+                                                   "state": "explicit", "url": "https://shop.example/rules",
+                                                   "excerpt": "Kein Kauf erforderlich."}}))
+    d = ins(env, title="Outdoor-Dachzelt", category="outdoor", prize_kind="equipment")
+    book = ins(env, title="Buch", category="books", prize_kind="books")
+    ids = {a, b, c, d, book}
+
+    def order():
+        return [g["id"] for g in requests.get(app_url + "api/giveaways").json() if g["id"] in ids]
+
+    assert order().index(c) < order().index(d) < order().index(book)
+    assert requests.post(app_url + f"api/giveaways/{a}/status",
+                         json={"status": "ignored", "reason": "prize"}).ok
+    page.goto(app_url)
+    ticket = page.locator(f"#g{c}")
+    expect(ticket).to_contain_text("Advertised value")
+    ticket.get_by_text("Entry requirements and sources").click()
+    expect(ticket.locator("q")).to_have_text("Kein Kauf erforderlich.")
+    expect(ticket.get_by_role("link", name="Source")).to_have_attribute("href", "https://shop.example/rules")
+    skipped = page.locator(f"#g{b}")
+    skipped.get_by_text("Ignore with reason", exact=True).click()
+    skipped.get_by_role("button", name="Prize doesn’t interest me").click()
+    expect(skipped).to_have_count(0)
+    assert order() == [d, c, book]
+    page.get_by_role("tab", name="Setup").click()
+    page.get_by_role("button", name="Clear learned ranking").click()
+    expect(page.get_by_text("Learned ranking cleared", exact=True)).to_be_visible()
+    assert order() == [c, d, book]
+
+
 # --- newsletters --------------------------------------------------------------------
 
 @pytest.fixture

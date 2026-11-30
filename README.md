@@ -6,7 +6,7 @@ The detection is tuned for German giveaways and mails and also understands Engli
 
 ## What it does
 
-- **Finds giveaways:** checks retailer sources such as ALTERNATE, MediaMarkt and Caseking alongside directories and your own feeds. The New list prioritizes tech prizes such as graphics cards, SSDs and gaming gear after your selected interests.
+- **Finds giveaways:** checks retailer sources such as ALTERNATE, MediaMarkt, Caseking, Lidl and Kaufland alongside directories and your own feeds. After your selected interests, the New list prioritizes tangible prizes such as appliances, bikes, tools, outdoor gear and electronics. It displays values stated by organizers.
 - **Tracks end dates:** reads the closing date, re-checks new and entered giveaways regularly (still running? page gone? says “ended”?) and shows the state on each ticket.
 - **Checks the organizer’s entry page and linked rules:** follows organizer links, including links inside mydealz RSS descriptions. It filters out purchase requirements, suspicious domains such as `.gratis`, and required postal addresses or phone numbers. The exception for contact details applies to the official HTTPS sites of ALTERNATE, Caseking, MediaMarkt, Saturn and notebooksbilliger.de.
 - **Finds linked Instagram giveaways:** accepts specific posts with public rules from a known organizer account or corroboration on an official retailer page. You enter these manually on Instagram.
@@ -16,7 +16,7 @@ The detection is tuned for German giveaways and mails and also understands Engli
 - **Daily giveaways and Advent calendars:** recognised automatically and listed under *Enter again today* until they end.
 - **Tracks your entries:** *New*, *Entered*, *Won*, *Expired* and *Filtered out*, with the date you entered and the result.
 - **Watches your inbox (IMAP, read-only):** recognises win mails, rejections, confirmation mails (double opt-in) and **fake win mails** (fees, gift cards, bank details, time pressure, short links). Mails are matched to your entries by sender domain, and the result is set on the ticket.
-- **Interests:** choose prize categories you want or don't want; tickets show the category and number of winners.
+- **Interests:** choose general categories or specific prize types. Repeated ignore reasons lower similar results in the New list. Setup shows recent results per source and lets you clear learned ranking.
 - **Newsletters and data deletion:** unsubscribe from giveaway newsletters (one tap for verified senders) and send GDPR deletion requests to organizers once a giveaway is over.
 - **Wins and stats:** prize, value and delivery per win; entries per month, win rate and total value.
 - **Watches your spam folder:** found automatically, with a connection test in the Setup tab.
@@ -56,6 +56,48 @@ The easiest source is **Google Alerts**:
 3. Paste the feed URL under **Setup → Giveaway sources**. The add-on checks it before saving.
 
 Many giveaway directories also offer RSS feeds. Links you find yourself can be pasted under *New* to get checked.
+
+## RSS-Feeds und Suchvorlagen
+
+Füge die Feed-URL unter **Setup → Giveaway sources → Feed link** ein. Supergewinne, mydealz und Caseking sind bereits als Quellen eingebaut. Die zusätzlichen RSS-Feeds unten lieferten beim Abruf am 30. November 2026 Einträge. Sie geben Hinweise auf Aktionen, die der Assistent anschließend auf der Veranstalterseite prüft.
+
+| Thema | RSS-Feed |
+|---|---|
+| Fahrräder und E-Bikes | [Gewinnspielbob · E-Bike](https://gewinnspielbob.de/?s=E-Bike&feed=rss2) |
+| Saugroboter | [Gewinnspielbob · Saugroboter](https://gewinnspielbob.de/?s=Saugroboter&feed=rss2) |
+| Werkzeug | [Gewinnspielbob · Werkzeug](https://gewinnspielbob.de/?s=Werkzeug&feed=rss2) |
+| Camping und Outdoor | [Gewinnspielbob · Camping](https://gewinnspielbob.de/?s=Camping&feed=rss2) |
+| Technik, Grills und Geräte | [Gewinnspielbob · Technik](https://gewinnspielbob.de/category/technik-gewinnspiele/feed/) |
+| Breite Auswahl | [Gewinnspielbob · alle Aktionen](https://gewinnspielbob.de/feed/) |
+| Reisen und Erlebnisse | [Gewinnspielbob · Reisen](https://gewinnspielbob.de/category/reise-gewinnspiele/feed/) |
+| Eingebauter Gewinnspiel-Feed | [Supergewinne](https://www.supergewinne.de/rss/neue-gewinnspiele.php) |
+| Eingebauter Community-Feed | [mydealz Gewinnspiele](https://www.mydealz.de/rss/gruppe/gewinnspiele) |
+| Eingebauter Händlerblog | [Caseking Blog](https://www.caseking.de/blog/feed/) |
+
+Für Startquellen mit Sachpreisen bieten sich E-Bike, Saugroboter, Werkzeug und Camping an. In **Setup** siehst du nach den Suchläufen, wie viele passende, einzigartige Treffer jede Quelle in den letzten 30 Tagen geliefert hat. Der breite Feed kann viele derselben Aktionen enthalten.
+
+### Eigene Feeds mit Google Alerts erstellen
+
+Öffne [Google Alerts](https://www.google.com/alerts), füge je Alert eine Suchvorlage ein und setze unter **Optionen** die Sprache auf **Deutsch**, die Region auf **Deutschland** und **Senden an** auf **RSS-Feed**. Kopiere anschließend die URL des RSS-Symbols neben dem Alert nach **Setup → Giveaway sources**. [Google-Hilfe](https://support.google.com/websearch/answer/4815696?hl=de)
+
+| Thema | Suchvorlage |
+|---|---|
+| Fahrräder und E-Bikes | `(Gewinnspiel OR Verlosung) (E-Bike OR Gravelbike OR Lastenrad) -Gutschein -Rabatt` |
+| Fahrrad-Händler und Hersteller | `(Gewinnspiel OR Verlosung) (site:bike24.de OR site:rosebikes.de OR site:cube.eu OR site:radfahren.de)` |
+| Haushaltsgeräte | `(Gewinnspiel OR Verlosung) (Saugroboter OR Kaffeevollautomat OR Küchenmaschine OR Airfryer) -Gutschein` |
+| Haushaltsgeräte direkt | `(Gewinnspiel OR Verlosung) (site:bosch-home.com OR site:miele.de OR site:mediamarkt.de OR site:saturn.de)` |
+| Akkuwerkzeug und Garten | `(Gewinnspiel OR Verlosung) (Akkuschrauber OR Werkzeugkoffer OR Mähroboter OR Hochdruckreiniger) -Gutschein` |
+| Werkzeug direkt | `(Gewinnspiel OR Verlosung) (site:bosch-professional.com OR site:einhell.de OR site:obi.de OR site:toom.de)` |
+| Camping und Outdoor | `(Gewinnspiel OR Verlosung) (Zelt OR Dachzelt OR SUP-Board OR Wanderrucksack OR Powerstation) -Gutschein` |
+| Outdoor direkt | `(Gewinnspiel OR Verlosung) (site:bergfreunde.de OR site:decathlon.de OR site:outdoor-magazin.com OR site:camping.info)` |
+| Grafikkarten und PCs | `(Gewinnspiel OR Verlosung) (Grafikkarte OR GeForce OR Gaming-PC OR SSD) -Gutschein` |
+| Computer direkt | `(Gewinnspiel OR Verlosung OR Giveaway) (site:alternate.de OR site:caseking.de OR site:hardwareluxx.de OR site:notebooksbilliger.de)` |
+| Foto und Drohnen | `(Gewinnspiel OR Verlosung) (Systemkamera OR Objektiv OR GoPro OR Drohne) -Gutschein` |
+| Grill und Küche | `(Gewinnspiel OR Verlosung) (Gasgrill OR Pelletgrill OR Thermomix OR Cookit) -Gutschein` |
+| Modellbau und Sets | `(Gewinnspiel OR Verlosung) (LEGO OR Modellbau OR Klemmbausteine) -Gutschein` |
+| Instagram | `site:instagram.com ("Gewinnspiel" OR "Verlosung") (E-Bike OR Saugroboter OR Grafikkarte OR Werkzeug)` |
+
+Alerts liefern neue Ergebnisse nach der Indexierung. Instagram-Posts erscheinen in der App, wenn Kampagne und Teilnahme bestätigt werden können.
 
 ## Safety
 
