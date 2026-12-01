@@ -65,6 +65,12 @@ def inspect(finder, html, url="https://www.beispielverlag.de/adventskalender"):
     "Im Adventskalender habt ihr jeden Tag die Chance, tolle Preise abzuräumen",
     "Hinter jedem Türchen steckt ein Gewinn",
     "Sie können täglich einen von 24 Tagespreisen gewinnen. Öffnen Sie im Adventskalender jeden Tag ein Türchen.",
+    "Adventskalender: Täglich ein neues Türchen öffnen und gewinnen",
+    "Adventskalender-Gewinnspiel: Jeden Tag ein neues Türchen",
+    "Im Adventskalender jeden Tag ein Türchen mit einem neuen Gewinnspiel",
+    "Unser Adventskalender: 24 Türchen, 24 Gewinne",
+    "Adventskalender – täglich wird ein Gewinner ausgelost",
+    "Adventskalender: Hinter jedem Türchen verlosen wir einen tollen Sachpreis",
 ])
 def test_advent_calendar_campaigns(fin, text):
     finder, _ = fin
@@ -79,6 +85,7 @@ def test_advent_calendar_campaigns(fin, text):
     "Gewinne den Schoko-Adventskalender: Hinter jedem Türchen wartet eine Überraschung",
     "Wir verlosen einen Adventskalender mit täglich einem Stück Schokolade",
     "Gewinne einen Adventskalender, der dir täglich Freude macht",
+    "Täglich die besten Gewinnspiele – unser Newsletter. Adventskalender-Deko für dein Zuhause",
 ])
 def test_calendar_as_prize_is_not_daily(fin, text):
     finder, _ = fin
@@ -169,6 +176,9 @@ def test_unwrap_only_follows_web_targets(fin):
     ("Wir speichern Name, Wohnsitz und E-Mail auf Servern in Deutschland.", None),       # privacy text
     ("Teilnahmeberechtigt sind Personen mit Wohnsitz in Deutschland, Mitarbeiter sind ausgeschlossen.", {"de"}),
     ("Teilnahmeberechtigt sind alle, ausgenommen Personen mit Wohnsitz in Österreich.", None),
+    ("Teilnahmeberechtigt sind Personen mit Wohnsitz in Deutschland bzw. Österreich.", {"de", "at"}),
+    ("Teilnahmeberechtigt sind Personen mit Wohnsitz in Deutschland, AT oder CH.", {"de", "at", "ch"}),
+    ("Teilnahmeberechtigt sind Personen (z. B. Schüler) mit Wohnsitz in der Schweiz.", {"ch"}),
     ("Keine Angaben zum Wohnort.", None),
 ])
 def test_eligible_countries(fin, text, countries):
@@ -179,7 +189,7 @@ def test_eligible_countries(fin, text, countries):
 @pytest.mark.parametrize("cfg,code", [
     ({"country": "Deutschland"}, "de"), ({"country": "DE"}, "de"), ({"country": "Österreich"}, "at"),
     ({"country": "Schweiz"}, "ch"), ({"postal_code": "10115"}, "de"), ({"postal_code": "1010"}, None), ({}, None),
-    ({"country": "France", "postal_code": "75001"}, None), ({"country": "Italia", "postal_code": "00100"}, None),
+    ({"country": "France", "postal_code": "75001"}, "other"), ({"country": "Italia", "postal_code": "00100"}, "other"),
 ])
 def test_home_country(fin, cfg, code):
     import entry_rules
@@ -269,3 +279,88 @@ def test_manual_daily_mark_survives_recheck(fin, site):
     row = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
     finder._replace_analysis(row, finder.analyze(f"{site}/good.html"), {"min_score": 60})
     assert store.q("SELECT daily FROM giveaways WHERE id=?", (gid,), one=True)["daily"] == 0   # pre-1.7.0 guess reset
+
+
+def test_unknown_home_country_is_excluded_by_dach_rules(fin, site, workdir):
+    finder, store = fin
+    page = workdir / "sites" / "deonly.html"
+    page.write_text("""<html><head><meta charset="utf-8"><title>Gewinne ein E-Bike – Firma</title></head><body>
+        <h1>Gewinnspiel</h1><p>Teilnahmeschluss ist der 31.12.2026. Teilnahmeberechtigt sind Personen mit Wohnsitz
+        in Deutschland.</p><form><input name="vorname"><input type="email" name="email"></form>
+        <a href="/impressum">Impressum</a> <a href="/tb">Teilnahmebedingungen</a></body></html>""", encoding="utf-8")
+    gid, new = finder.add(f"{site}/deonly.html", cfg={"min_score": 60, "country": "Nederland"})
+    assert not new and "Not open to residents of your country" in store.q(
+        "SELECT flags FROM giveaways WHERE id=?", (gid,), one=True)["flags"]
+
+
+def test_last_years_calendar_is_not_running(fin):
+    finder, _ = fin
+    old = ADVENT_PAGE.replace("Adventskalender-Gewinnspiel 2026", "Adventskalender-Gewinnspiel 2025").replace(
+        "Vom 1. bis 24. Dezember wartet", "Hier wartet")
+    res = inspect(finder, old)
+    assert res["advent"] and res["active"] == "ended" and not res["assumed_end"] and not res["confirmed"]
+
+
+def test_calendar_without_rules_gets_no_auto_fill(fin):
+    finder, _ = fin
+    import entry_rules
+    res = inspect(finder, ADVENT_PAGE)
+    assert res["confirmed"] and entry_rules.NO_AUTOFILL in res["flags"]
+    with_rules = inspect(finder, ADVENT_PAGE.replace(
+        '<div id="calendar"></div>', '<h2>Teilnahmebedingungen</h2><p>Teilnahmeberechtigt sind alle ab 18. '
+        'Teilnahme kostenlos.</p><div id="calendar"></div>'))
+    assert entry_rules.NO_AUTOFILL not in with_rules["flags"]
+
+
+def test_assumed_end_never_ends_a_later_stored_date(fin):
+    finder, _ = fin
+    a = {"active": "ended", "ended_by": "assumed"}
+    assert finder._respect_stored_end({"ends": "2026-12-31"}, dict(a))["active"] == "running"
+    assert finder._respect_stored_end({"ends": "2026-12-01"}, dict(a))["active"] == "ended"
+    assert finder._respect_stored_end({"ends": "2026-12-31"}, {"active": "ended", "ended_by": "page"})["active"] == "ended"
+
+
+def test_recheck_resets_old_daily_guess_on_entered_tickets(fin, site, monkeypatch):
+    finder, store = fin
+    gid, _ = finder.add(f"{site}/good.html", cfg={"min_score": 60})
+    monkeypatch.setattr(finder.time, "sleep", lambda s: None)
+    # entered under 1.6.x, daily only because of a calendar mention
+    store.x("UPDATE giveaways SET status='entered', daily=1, discovery_version=3, checked_at=0 WHERE id=?", (gid,))
+    finder.recheck(cfg={"min_score": 60})
+    g = store.q("SELECT daily, discovery_version FROM giveaways WHERE id=?", (gid,), one=True)
+    assert g["daily"] == 0 and g["discovery_version"] == finder.DISCOVERY_VERSION
+    # your own choice wins
+    store.x("UPDATE giveaways SET daily=1, daily_manual=1, discovery_version=3, checked_at=0 WHERE id=?", (gid,))
+    finder.recheck(cfg={"min_score": 60})
+    assert store.q("SELECT daily FROM giveaways WHERE id=?", (gid,), one=True)["daily"] == 1
+
+
+def test_not_daily_choice_survives_recheck(fin, site, monkeypatch):
+    finder, store = fin
+    gid, _ = finder.add(f"{site}/advent.html", cfg={"min_score": 60})
+    monkeypatch.setattr(finder.time, "sleep", lambda s: None)
+    store.x("UPDATE giveaways SET status='entered', daily=0, daily_manual=0, checked_at=0 WHERE id=?", (gid,))
+    finder.recheck(cfg={"min_score": 60})
+    assert store.q("SELECT daily FROM giveaways WHERE id=?", (gid,), one=True)["daily"] == 0
+
+
+def test_failed_recheck_keeps_the_version(fin, site, monkeypatch):
+    finder, store = fin
+    gid, _ = finder.add(f"{site}/good.html", cfg={"min_score": 60})
+    monkeypatch.setattr(finder.time, "sleep", lambda s: None)
+    store.x("UPDATE giveaways SET discovery_version=3, checked_at=0 WHERE id=?", (gid,))
+    monkeypatch.setattr(finder, "analyze", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    finder.recheck(cfg={"min_score": 60})
+    assert store.q("SELECT discovery_version FROM giveaways WHERE id=?", (gid,), one=True)["discovery_version"] == 3
+
+
+def test_ad_filter_keeps_real_offers(fin):
+    finder, _ = fin
+    html = """<html><body><ul>
+      <li><a href="https://shop.de/aktion">Weihnachts-Angebote &amp; Gewinnspiel: 3 Saugroboter</a></li>
+      <li><a href="https://www.amazon.de/gewinnspiel">Amazon Gewinnspiel: Kindle gewinnen</a></li>
+      <li><a href="https://x.de/gewinnspiel">Lotto Gewinnspiel (Anzeige)</a></li>
+      <li><a href="https://www.awin1.com/c?ued=https%3A%2F%2Fshop.de%2Fgewinnspiel%23form">Shop Gewinnspiel</a></li>
+      <li><a href="https://shop.de/gewinnspiel">Shop Gewinnspiel</a></li></ul></body></html>"""
+    links = [link for link, _, _ in finder.listing_links(html, "https://dir.de/")]
+    assert links == ["https://shop.de/aktion", "https://www.amazon.de/gewinnspiel", "https://shop.de/gewinnspiel"]

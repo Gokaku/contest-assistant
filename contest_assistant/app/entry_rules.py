@@ -14,6 +14,7 @@ NOT_CONFIRMED = "Could not verify an active giveaway and its entry requirements"
 INSTAGRAM_UNVERIFIED = "Instagram giveaway could not be verified"
 INSTAGRAM = "Enter manually on Instagram"
 NOT_ELIGIBLE = "Not open to residents of your country"
+NO_AUTOFILL = "No rules found on the page – auto-fill stays off, check the rules yourself"
 
 PURCHASE_RE = re.compile(
     r"\b(kaufzwang|kaufpflicht|purchase required|proof of purchase)\b"
@@ -138,13 +139,18 @@ OPEN_WIDE = re.compile(r"\beu\b|europäischen union|european union|\bewr\b|\beur
 EXCLUSION = re.compile(r"ausgeschlossen|ausgenommen|nicht\s+(?:teilnahme|berechtigt|zugelassen)|außerhalb|ausserhalb|"
                        r"excluded|except|not\s+eligible|outside", re.I)
 DACH = re.compile(r"\bdach\b|d-a-ch", re.I)
+CODES = re.compile(r"\b(DE|AT|CH|LI|LU)\b")         # upper case only: "de" or "at" can be ordinary words
+# periods inside a sentence: "bzw. Österreich", "z. B.", "inkl." – otherwise the country list is cut off
+ABBREVIATION = re.compile(r"\b(?:bzw|inkl|ggf|evtl|bspw|usw|vgl|ca|sog|u|z\.\s?b|d\.\s?h|u\.\s?a)\.", re.I)
+OTHER = "other"     # a country set in your details that the rules check doesn't know
 
 
 def eligible_countries(texts):
     """Countries named as the place of residence entrants need, or None if the rules don't restrict it."""
     found = set()
     for text in texts:
-        for m in ELIGIBILITY.finditer(text or ""):
+        text = ABBREVIATION.sub(lambda m: m.group(0).replace(".", ""), text or "")
+        for m in ELIGIBILITY.finditer(text):
             if EXCLUSION.search(m["between"]):
                 continue
             rest = m["rest"]
@@ -155,16 +161,18 @@ def eligible_countries(texts):
             if DACH.search(rest):
                 found |= {"de", "at", "ch"}
             found |= {code for code, rx in COUNTRIES.items() if rx.search(rest)}
+            found |= {code.lower() for code in CODES.findall(rest)}
     return found or None
 
 
 def home_country(cfg):
-    """The country from your profile. Only with no country set does a five-digit postal code mean Germany
+    """The country from your profile ("other" for one the rules check doesn't name, so any restriction to
+    DE/AT/CH/LI/LU excludes you). Only with no country set does a five-digit postal code mean Germany
     (France, Italy and others use five digits too)."""
     value = str(cfg.get("country") or "").strip()
     if value:
         code = COUNTRY_CODES.get(value.lower().strip("."))
-        return code or next((c for c, rx in COUNTRIES.items() if rx.search(value)), None)
+        return code or next((c for c, rx in COUNTRIES.items() if rx.search(value)), OTHER)
     if re.fullmatch(r"\d{5}", str(cfg.get("postal_code") or "").strip()):
         return "de"
     return None

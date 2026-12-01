@@ -38,13 +38,13 @@ Finds legit giveaways, helps you enter them in seconds and tells you when you've
 
 Daily giveaways and advent calendars show up under **Enter again today** each day until they end. Open one and enter. When you come back to the add-on, it asks “Done for today?” and offers the next one that's due, so you can go through today's round without scrolling.
 
-Advent calendars (a new door with a new draw every day) are recognised on their own. In November and December the add-on also searches Adventskalender-Gewinnspiele.de and Gewinnspielbob's advent feed. Giveaways where an advent calendar is just the prize count as normal one-off giveaways. Calendars without a stated closing date are assumed to end on 24 December.
+Advent calendars (a new door with a new draw every day) are recognised on their own. In November and December the add-on also searches Adventskalender-Gewinnspiele.de and Gewinnspielbob's advent feed. Giveaways where an advent calendar is just the prize count as normal one-off giveaways. Calendars without a stated closing date are assumed to end on 24 December. When the page shows no rules and no form the add-on could check, the calendar is still listed, but the auto-fill script doesn't fill it on its own: read the rules on the page first.
 
 ## What happens automatically
 
 - New giveaways are rated with a legit score from 0 to 100. Dodgy ones go to **Filtered out**.
 - The **New** list is sorted by recommendation: big and valuable prizes, your interests, many winners, daily chances, a high legit score and little effort come first. The top three are marked “★ Top pick” and each ticket says why. Buttons above the list switch to *Ending soon*, *Highest value* or *Newest*.
-- Giveaways only open to residents of another country (“Wohnsitz in der Schweiz”) go to **Filtered out**. The add-on uses `country` from your details, or Germany if it's empty and your postal code has five digits.
+- Giveaways only open to residents of another country (“Wohnsitz in der Schweiz”) go to **Filtered out**. The add-on uses `country` from your details, or Germany if it's empty and your postal code has five digits. If you live outside Germany, Austria, Switzerland, Liechtenstein and Luxembourg, giveaways limited to those countries are filtered out too.
 - Paid placements on directories (“[Werbung]”, lead-generation networks, shop offers) are skipped. Affiliate links that name their target go straight to the organizer.
 - End dates are re-checked regularly. Ended giveaways move to **Expired**.
 - Your inbox is checked for wins, rejections, confirmation mails and fake win mails. Results show up on the ticket.

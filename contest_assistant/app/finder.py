@@ -72,29 +72,55 @@ DAILY_RE = re.compile(
 # is a one-off giveaway with a calendar as the prize, so a calendar mention alone isn't a daily giveaway.
 ADVENT_MENTION = re.compile(r"adventskalender|advent\s+calendar|türchen", re.I)
 # A daily draw, tied closely to winning: "täglich gewinnen", "jeden Tag die Chance", "Tagespreis",
-# "hinter jedem Türchen wartet ein Gewinn", "24 Chancen". Product copy of a calendar prize ("hinter jedem Türchen
-# eine Überraschung", "24 Tage voller Spaß", "täglich ein Stück Schokolade") doesn't count.
+# "hinter jedem Türchen wartet ein Gewinn", "24 Chancen", "täglich wird ein Gewinner ausgelost".
 ADVENT_DAILY = re.compile(
-    r"\btäglich\w*\W+(?:\w+\W+){0,2}?(?:gewinnen|gewinnt|gewinnchance|mitmach|teilnehm|mitspiel)"
+    r"\btäglich\w*\W+(?:\w+\W+){0,6}?(?:gewinnen|gewinnt|gewinnchance|mitmach|teilnehm|mitspiel|ausgelost|verlost)\b"
     r"|\btäglich\w*\W+(?:\w+\W+){0,5}?(?:gewinne|preise|verlosung)\b"
-    r"|\bjede[nm]\s+tag\W+(?:\w+\W+){0,3}?(?:gewinn|chance|mitmach|teilnehm|mitspiel)"
+    r"|\bjede[nm]\s+tag\W+(?:\w+\W+){0,4}?(?:gewinn|chance|mitmach|teilnehm|mitspiel|verlos)"
     r"|\btag\s+für\s+tag\W+(?:\w+\W+){0,3}?(?:gewinn|chance)"
-    r"|\bgewinn\w*\W+(?:sie\W+|du\W+|ihr\W+)?täglich\b"
+    r"|\b(?:gewinn|verlos)\w*\W+(?:wir\W+|sie\W+|du\W+|ihr\W+)?täglich\b"
     r"|\btägliche[nsmr]?\s+(?:gewinnspiel|verlosung|gewinn|preis|chance)"
     r"|\btages(?:preis|gewinn)"
-    r"|\bhinter\s+(?:jedem|dem\s+heutigen)\s+türchen\W+(?:\w+\W+){0,3}?(?:gewinn|preis|verlosung|chance)"
+    r"|\bhinter\s+(?:jedem|dem\s+heutigen)\s+türchen\W+(?:\w+\W+){0,3}?(?:gewinn|preis|verlos|chance)"
     r"|\b(?:gewinn|preis)\w*\s+hinter\s+(?:jedem|dem\s+heutigen)\s+türchen"
-    r"|\b24\s+(?:gewinn)?chancen\b|\b24\s+chances\b"
+    r"|\b24\s+(?:gewinn)?chancen\b|\b24\s+chances\b|\b24\s+türchen\W+24\s+(?:gewinne|preise)\b"
     r"|\b(?:win|prizes?)\s+every\s+day\b|\bdaily\s+(?:prizes?|draws?|chances?)\b",
     re.I,
 )
+# A door opened every day, plus a draw word in the same sentence: "Täglich ein neues Türchen öffnen und gewinnen",
+# "Adventskalender-Gewinnspiel: Jeden Tag ein neues Türchen".
+ADVENT_DOOR = re.compile(r"\b(?:täglich|jeden\s+tag|tag\s+für\s+tag)\W+(?:\w+\W+){0,3}?türchen"
+                         r"|\bjedes\s+türchen|\btürchen\s+(?:des\s+tages|\d{1,2})\b", re.I)
+ADVENT_DRAW = re.compile(r"gewinn|verlos|preis|chance|ausgelost", re.I)
+# The calendar is the prize: "Wir verlosen 3 LEGO Adventskalender", "Adventskalender gewinnen", "Gewinne einen
+# Beauty-Adventskalender mit 24 Türchen". A sentence like that says nothing about a daily draw.
+PRIZE_CALENDAR = re.compile(r"\b(?:gewinne|gewinnen|gewinnt|verlos\w*)\W+(?:\w+\W+){0,4}?[\w-]*adventskalender\b"
+                            r"|adventskalender\w*\W+(?:\w+\W+){0,2}?(?:zu\s+)?gewinnen\b", re.I)
+SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+|\s[–|]\s")
 ADVENT_ASSUMED_END = "Advent calendar – end date assumed (24 December)"
 ADVENT_GOOD = "Advent calendar – a new door every day"
 
 
 def is_advent(text):
-    """An advent calendar campaign: a calendar or door mention plus a sign that there's something every day."""
-    return bool(ADVENT_MENTION.search(text or "") and ADVENT_DAILY.search(text or ""))
+    """An advent calendar campaign: a calendar or door mention plus a daily draw."""
+    text = text or ""
+    if not ADVENT_MENTION.search(text):
+        return False
+    for sentence in SENTENCE.split(text):
+        if PRIZE_CALENDAR.search(sentence):
+            continue
+        if ADVENT_DAILY.search(sentence) or (ADVENT_DOOR.search(sentence) and ADVENT_DRAW.search(sentence)):
+            return True
+    return False
+
+
+YEAR = re.compile(r"\b20\d\d\b")
+
+
+def _past_season(heading, today):
+    """'Adventskalender 2025' in the title or description in 2026: last year's page that's still online."""
+    years = {int(y) for y in YEAR.findall(heading or "")}
+    return bool(years) and max(years) < today.year
 DATE_RANGE = re.compile(r"\bvom\s+(?P<start>\d{1,2}\.\s*\d{1,2}\.\s*(?:\d{4})?)\s+bis\s+(?:zum\s+)?"
                         r"(?P<end>\d{1,2}\.\s*\d{1,2}\.\s*\d{4})", re.I)
 
@@ -305,7 +331,7 @@ def _result(url):
             "category": None, "prizes": None, "answer": None, "domain": urlparse(url).hostname, "url_final": url,
             "via": None, "organizer_url": None, "confirmed": False, "entry_evidence": {}, "entry_effort": None,
             "prize_kind": None, "prize_mention": None, "advertised_value": None, "campaign_aliases": [],
-            "advent": False, "countries": None, "assumed_end": None, "ends_assumed": False}
+            "advent": False, "countries": None, "assumed_end": None, "ends_assumed": False, "ended_by": None}
 
 
 def _page_content(soup):
@@ -369,7 +395,8 @@ def _describe(res, text, terms, summary=""):
     res["daily"] = bool(DAILY_RE.search(text)) or res["advent"]
     today = date.today()
     res["assumed_end"] = None
-    if res["advent"] and not res["ends"] and today.month in (11, 12):
+    stale = res["advent"] and not res["ends"] and _past_season(f"{res['title'] or ''} {summary}", today)
+    if res["advent"] and not res["ends"] and today.month in (11, 12) and not stale:
         # Advent calendars without a stated closing date stop after the 24th door. Kept apart from a stated
         # date: it doesn't count for the legit score or the checks that need a real closing date.
         res["assumed_end"] = date(today.year, 12, 24).isoformat()
@@ -379,8 +406,11 @@ def _describe(res, text, terms, summary=""):
         res["category"] = "vouchers"
     res["prizes"] = prize_count(text)
     res["answer"] = answer_hint(text[:20_000])
-    if ENDED_RE.search(text) or ((res["ends"] or res["assumed_end"] or "9999") < date.today().isoformat()):
-        res["active"] = "ended"
+    res["ended_by"] = None
+    if ENDED_RE.search(text) or stale:
+        res["active"], res["ended_by"] = "ended", "page"
+    elif (res["ends"] or res["assumed_end"] or "9999") < today.isoformat():
+        res["active"], res["ended_by"] = "ended", "date" if res["ends"] else "assumed"
     else:
         window = next((match for copy in (text, *terms) if (match := DATE_RANGE.search(copy))), None)
         starts = parse_end("Teilnahmeschluss " + window["start"]) if window and re.search(r"\d{4}$", window["start"]) else None
@@ -519,11 +549,14 @@ def _inspect_page(res, content, legal_links, summary=""):
         (official and bool(rules.ENTRY_STEPS.search(text)) and bool(res["ends"])) or
         advent_calendar
     )
-    if res["confirmed"] and res["advent"]:
-        res["good"].append(ADVENT_GOOD)
     if base_domain(res["domain"]) in DIRECTORIES:
         res["flags"].append(DIRECTORY_FLAG)
         res["confirmed"] = False
+    if res["confirmed"] and res["advent"]:
+        res["good"].append(ADVENT_GOOD)
+        if "Terms and conditions" not in res["good"] and not has_form:
+            # confirmed without rules or a form we could check: shown, but the script doesn't fill it on its own
+            res["flags"].append(rules.NO_AUTOFILL)
     res["score"] = max(0, min(100, score))
     social_entry = official and campaign and terms_readable and res["active"] == "running" and bool(res["ends"]) and bool(
         re.search(r"instagram.{0,140}" + "(?:" + rules.SOCIAL_STEPS.pattern + ")", text, re.I) or
@@ -744,6 +777,19 @@ def _better_entry(row, analysis, status):
             analysis["entry_effort"] == "form" and rules.established(analysis["url_final"]))
 
 
+# Tickets from before 1.7.0 got "daily" from a calendar mention alone, so it's set again once; after that a daily
+# mark is kept. A mark you set yourself ("Mark as daily" / "Not a daily giveaway") always wins.
+DAILY_SQL = "COALESCE(daily_manual, CASE WHEN discovery_version < 4 THEN ? ELSE MAX(daily, ?) END)"
+
+
+def _respect_stored_end(row, a):
+    """An assumed 24 December never ends a giveaway whose stored closing date is still ahead."""
+    if (a.get("active") == "ended" and a.get("ended_by") == "assumed" and row["ends"] and
+            row["ends"] >= date.today().isoformat()):
+        a["active"] = "running"
+    return a
+
+
 def _merged_end(row, a, final):
     """A stated closing date wins; an assumed one (advent calendars) never replaces a stored date."""
     if a["ends"] and not a.get("ends_assumed"):
@@ -756,6 +802,7 @@ def _countries_json(a):
 
 
 def _replace_analysis(row, a, cfg, extra_keys=()):
+    _respect_stored_end(row, a)
     title = a["title"] or row["title"]
     status, category, flags = _classification(a, title, cfg, row["source"] == "manual")
     final = a["url_final"]
@@ -777,16 +824,16 @@ def _replace_analysis(row, a, cfg, extra_keys=()):
                 store.move_campaign_links(conn, row["id"], other["id"])
                 store.link_campaign(conn, keys, other["id"])
             return other["id"], False
+        ends = _merged_end(row, a, final)
+        good = [label for label in a["good"] if label != ADVENT_ASSUMED_END or ends == a["assumed_end"]]
         updated = conn.execute(
             "UPDATE giveaways SET url_final=?,domain=?,title=?,ends=?,score=?,flags=?,good=?,status=?,active=?,"
-            # daily: tickets from before 1.7.0 got it from a calendar mention alone, so it's set again; after that
-            # a daily mark (also one set by hand) is kept
-            "checked_at=?,daily=CASE WHEN discovery_version < 4 THEN ? ELSE MAX(daily, ?) END,advent=?,countries=?,"
+            f"checked_at=?,daily={DAILY_SQL},advent=?,countries=?,"
             "category=?,prizes=?,answer=COALESCE(?,answer),organizer_url=?,discovery_version=?,"
             "prize_kind=?,prize_mention=?,advertised_value=?,entry_evidence=?,entry_effort=? "
             "WHERE id=? AND status=? AND checked_at IS ? AND duplicate_of IS NULL",
-            (final, a["domain"], title, _merged_end(row, a, final),
-             a["score"], flags, json.dumps(a["good"], ensure_ascii=False), status, a["active"], time.time(), int(a["daily"]),
+            (final, a["domain"], title, ends,
+             a["score"], flags, json.dumps(good, ensure_ascii=False), status, a["active"], time.time(), int(a["daily"]),
              int(a["daily"]), int(a["advent"]), _countries_json(a), category, a["prizes"], a["answer"], a["organizer_url"], DISCOVERY_VERSION,
              *_discovery_details(a, title), row["id"], row["status"], row["checked_at"]),
         )
@@ -911,18 +958,22 @@ def recheck(limit=40, max_age_h=20, cfg=None):
         except Exception:  # noqa: BLE001
             log.exception("Couldn't re-check giveaway %s", g["id"])
             a = {"active": "unknown", "flags": []}
+        _respect_stored_end(g, a)
         unverified_legacy = (not g["discovery_version"] and g["source"] != "manual" and
                              rules.NOT_CONFIRMED in a["flags"])
         if g["status"] == "new" and (a["active"] != "unknown" or set(a["flags"]) & HARD_FLAGS or unverified_legacy):
             _replace_analysis(g, a, cfg or {})
         elif a["active"] != "unknown":
             store.x("UPDATE giveaways SET active=?, ends=CASE WHEN ? THEN COALESCE(ends, ?) ELSE COALESCE(?, ends) END, "
-                    "checked_at=?, daily=MAX(daily, ?), advent=MAX(advent, ?) WHERE id=? AND status=? AND checked_at IS ?",
+                    f"checked_at=?, daily={DAILY_SQL}, advent=CASE WHEN discovery_version < 4 THEN ? ELSE MAX(advent, ?) END, "
+                    "discovery_version=? WHERE id=? AND status=? AND checked_at IS ?",
                     (a["active"], int(a.get("ends_assumed", False)), a["ends"], a["ends"], time.time(), int(a["daily"]),
-                     int(a.get("advent", False)), g["id"], g["status"], g["checked_at"]))
+                     int(a["daily"]), int(a.get("advent", False)), int(a.get("advent", False)), DISCOVERY_VERSION,
+                     g["id"], g["status"], g["checked_at"]))
         else:
-            store.x("UPDATE giveaways SET checked_at=?, discovery_version=? WHERE id=? AND status=? AND checked_at IS ?",
-                    (time.time(), DISCOVERY_VERSION, g["id"], g["status"], g["checked_at"]))
+            # page didn't load: try again later, and keep the version so the one-time daily update still happens
+            store.x("UPDATE giveaways SET checked_at=? WHERE id=? AND status=? AND checked_at IS ?",
+                    (time.time(), g["id"], g["status"], g["checked_at"]))
         if a["active"] == "ended":
             ended += 1
         time.sleep(1)
@@ -1022,8 +1073,8 @@ def _entry_block(a):
 
 
 # Paid placements on directories: lead generation (your data is the product) and shop ads
-AD_LABEL = re.compile(r"\[\s*(?:werbung|anzeige|ad)\s*\]|\b(?:werbung|anzeige|sponsored)\s*$|-angebote\b", re.I)
-AD_NETWORKS = {"adsplash.de", "amzn.to", "ebay.us", "amazon.de"}
+AD_LABEL = re.compile(r"\[\s*(?:werbung|anzeige|ad)\s*\]|\(\s*(?:werbung|anzeige)\s*\)|\b(?:werbung|anzeige|sponsored)\s*$", re.I)
+AD_NETWORKS = {"adsplash.de", "amzn.to", "ebay.us"}
 
 
 def listing_links(html, page_url, limit=40):
@@ -1043,7 +1094,7 @@ def _listing_links(content, page_url, limit):
         img = a.find("img")
         txt = a.get_text(" ", strip=True) or a.get("aria-label") or (img.get("alt", "") if img else "")
         try:
-            href = unwrap(urljoin(page_url, a["href"]).split("#")[0])
+            href = unwrap(urljoin(page_url, a["href"])).split("#")[0]
             if not net.is_http(href):
                 continue
         except ValueError:

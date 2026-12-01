@@ -143,7 +143,7 @@ def with_open(rows):
         if (g.get("status") in ("new", "entered") and (g.get("score") or 0) >= min_score and
                 host and url.startswith("https://") and base_domain(host) not in finder.SOCIAL and
                 not entry_rules.risky_domain(host) and
-                not set(g.get("flags") or []) & (finder.HARD_FLAGS | {entry_rules.NOT_CONFIRMED})):
+                not set(g.get("flags") or []) & (finder.HARD_FLAGS | {entry_rules.NOT_CONFIRMED, entry_rules.NO_AUTOFILL})):
             host = host.removeprefix("www.")
             exp = int(time.time()) + MARKER_TTL
             g["open_host"], g["open_exp"], g["open_sig"] = host, exp, sign(f"{g['id']}~{host}~{exp}")
@@ -261,7 +261,8 @@ def entered_today(gid):
 
 @app.post("/api/giveaways/<int:gid>/daily")
 def set_daily(gid):
-    store.x("UPDATE giveaways SET daily=? WHERE id=?", (1 if body().get("daily") else 0, gid))
+    daily = 1 if body().get("daily") else 0
+    store.x("UPDATE giveaways SET daily=?, daily_manual=? WHERE id=?", (daily, daily, gid))
     return jsonify({"ok": True})
 
 
@@ -756,9 +757,12 @@ def run_now(job):
 if __name__ == "__main__":
     try:
         finder.refilter_directories()
-        finder.apply_eligibility(config.load())
     except Exception:  # noqa: BLE001
         log.exception("Couldn't re-sort directory entries")
+    try:
+        finder.apply_eligibility(config.load())
+    except Exception:  # noqa: BLE001
+        log.exception("Couldn't re-sort giveaways by country")
     threading.Thread(target=scheduler, daemon=True).start()
     from waitress import serve
 

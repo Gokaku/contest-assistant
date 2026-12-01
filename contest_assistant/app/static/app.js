@@ -516,7 +516,11 @@ async function askIfEntered(){
   sessionStorage.removeItem('ca-pending');
   const g = await api('giveaways/' + p.id);
   const dailyDue = g && g.status === 'entered' && g.daily && !isEnded(g) && !doneToday(g);
-  if(!g || (g.status !== 'new' && !dailyDue)) { render(); stats(); return round(); }   // script or mail already marked it
+  if(!g || (g.status !== 'new' && !dailyDue)) {        // script or mail already marked it
+    render(); stats();
+    if(g && g.daily && doneToday(g)) round();            // today's round only goes on after a daily entry
+    return;
+  }
   $('#askq').textContent = dailyDue ? `Done for today with “${g.title}”?` : `Did you enter “${g.title}”?`;
   showAsk(true);
   $('#askyes').onclick = async () => {
