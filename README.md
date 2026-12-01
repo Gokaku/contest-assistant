@@ -14,6 +14,7 @@ The detection is tuned for German giveaways and mails and also understands Engli
 - **Entries from mails:** thank-you and confirmation mails mark the giveaway as entered automatically.
 - **Fill in bookmark:** types your name, address, email and birth date into the form with one tap. It never submits anything. In the Home Assistant app, where bookmarks don't work, **My details** lets you copy each field with one tap.
 - **Daily giveaways and advent calendars:** recognised automatically and listed under *Enter again today* until they end. A calendar as the prize counts as a one-off giveaway. After each entry the add-on offers the next one that's due (*today's round*). In November and December it also searches dedicated advent calendar sources.
+- **Sorted by recommendation:** good, big prizes with real chances first, with “★ Top pick” and the reasons on each ticket. Also sortable by end date, value or newest.
 - **Country check:** giveaways only open to residents of another country are filtered out, based on `country` in your details.
 - **Tracks your entries:** *New*, *Entered*, *Won*, *Expired* and *Filtered out*, with the date you entered and the result.
 - **Watches your inbox (IMAP, read-only):** recognises win mails, rejections, confirmation mails (double opt-in) and **fake win mails** (fees, gift cards, bank details, time pressure, short links). Mails are matched to your entries by sender domain, and the result is set on the ticket.

@@ -165,17 +165,14 @@ def fonts(name):
     return send_from_directory(os.path.join(HERE, "static", "fonts"), name, max_age=31536000)
 
 
-def _new_giveaways(likes, dislikes):
-    options = store.q("SELECT id,category,prize_kind,advertised_value,entry_effort,ends,prizes,score,good "
-                      "FROM giveaways WHERE status='new' AND duplicate_of IS NULL")
+def _new_giveaways(likes, dislikes, sort="recommended"):
+    options = store.q("SELECT id,title,category,prize_kind,advertised_value,entry_effort,ends,prizes,score,good,"
+                      "daily,advent,found_at FROM giveaways WHERE status='new' AND duplicate_of IS NULL")
     learned = store.learned_preferences()
     for g in options:
         g["interest"] = prizes.preference(g["category"], g["prize_kind"], likes, dislikes) > 0
-        g["priority"] = prizes.priority(g["category"], g["prize_kind"], g["advertised_value"], g["entry_effort"], learned)
-        if entry_rules.OFFICIAL in g["good"]:
-            g["priority"] += 3
-    options.sort(key=lambda g: (not g["interest"], -g["priority"], g["ends"] or "9999-12-31",
-                                -(g["prizes"] or 1), -(g["score"] or 0), g["id"]))
+        g["recommend"], g["reasons"] = prizes.recommendation(g, likes, dislikes, learned)
+    options.sort(key=prizes.sort_key(sort))
     selected = options[:300]
     if not selected:
         return []
@@ -183,7 +180,8 @@ def _new_giveaways(likes, dislikes):
     marks = ",".join("?" * len(ids))
     rows = {g["id"]: g for g in store.q(
         f"SELECT * FROM giveaways WHERE id IN ({marks}) AND status='new' AND duplicate_of IS NULL", tuple(ids))}
-    return [dict(rows[g["id"]], interest=g["interest"]) for g in selected if g["id"] in rows]
+    return [dict(rows[g["id"]], interest=g["interest"], recommend=g["recommend"], reasons=g["reasons"])
+            for g in selected if g["id"] in rows]
 
 
 @app.get("/api/giveaways")
@@ -192,7 +190,8 @@ def list_giveaways():
     likes = set(store.get_setting("interests", []) or []) & finder.INTERESTS.keys()
     dislikes = set(store.get_setting("dislikes", []) or []) & finder.INTERESTS.keys()
     if status == "new":
-        return jsonify(with_open(_new_giveaways(likes, dislikes)))
+        sort = request.args.get("sort", "recommended")
+        return jsonify(with_open(_new_giveaways(likes, dislikes, sort if sort in prizes.SORTS else "recommended")))
     statuses = ("filtered", "ignored") if status == "filtered" else (status,)
     order = ("entered_at DESC" if status in ("entered", "won")
              else "CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends ASC, COALESCE(prizes,1) DESC, score DESC")

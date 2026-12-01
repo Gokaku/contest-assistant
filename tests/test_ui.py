@@ -238,3 +238,32 @@ def test_todays_round_offers_the_next_door(page, app_url, env):
     db.commit()
     db.close()
     assert entries == 2
+
+
+def test_sort_by_recommendation(page, app_url, env):
+    db = sqlite3.connect(env["DB_PATH"])
+    ids = [db.execute(
+        "INSERT INTO giveaways(url,url_final,title,domain,status,score,active,ends,found_at,category,prize_kind,"
+        "advertised_value,entry_effort) VALUES(?,?,?,'s.de','new',90,'running',?,?,?,?,?,'form')",
+        (f"https://s.de/{n}", f"https://s.de/{n}", title, ends, found, cat, kind, value)).lastrowid
+        for n, title, ends, found, cat, kind, value in (
+            (1, "Sort Gutschein", "2099-01-02", 5, "vouchers", None, 10),
+            (2, "Sort Gaming PC", "2099-06-01", 1, "tech", "computers", 1800))]
+    db.commit()
+    try:
+        page.goto(app_url)
+        tickets = page.get_by_test_id("ticket").filter(has_text="Sort ")
+        expect(tickets.first).to_contain_text("Sort Gaming PC")
+        expect(tickets.first.get_by_test_id("recommend")).to_contain_text("Big prize")
+        expect(page.get_by_test_id("recommend").first).to_contain_text("★ Top pick")
+        expect(page.get_by_role("button", name="Recommended")).to_have_attribute("aria-pressed", "true")
+        page.screenshot(path=SHOTS / "16_recommended.png", full_page=True)
+        page.get_by_role("button", name="Ending soon").click()
+        expect(tickets.first).to_contain_text("Sort Gutschein")
+        page.reload()
+        expect(page.get_by_role("button", name="Ending soon")).to_have_attribute("aria-pressed", "true")
+        page.get_by_role("button", name="Recommended").click()
+    finally:
+        db.execute(f"DELETE FROM giveaways WHERE id IN ({ids[0]},{ids[1]})")
+        db.commit()
+        db.close()

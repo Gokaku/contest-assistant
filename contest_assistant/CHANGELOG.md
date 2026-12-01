@@ -2,6 +2,8 @@
 
 ## 1.7.0
 
+- **Sorted by recommendation:** the New list puts good, big prizes with real chances first. The score weighs the prize type and stated value, your interests, the number of winners, daily chances, the legit score, how much effort entering takes, established retailers and giveaways ending within three days. The top three show “★ Top pick”, every ticket shows why. Switch to *Ending soon*, *Highest value* or *Newest* at the top of the list; your choice is remembered. Push notifications for new finds list the best ones first.
+
 - **Advent calendars:** recognised as daily giveaways with a new door every day. Publisher calendars that load their doors in the browser (t-online, HÖRZU, netzwelt, essen & trinken and others) now reach the New list when the organizer has an imprint and privacy policy, uses HTTPS and shows no red flags. Calendars without a closing date are assumed to end on 24 December.
 - **“Adventskalender gewinnen” is no longer a daily giveaway:** a calendar as the prize is a one-off entry, so it no longer creates daily reminders. Tickets on the New list are checked again with the new rules.
 - **Seasonal sources:** Adventskalender-Gewinnspiele.de and Gewinnspielbob's advent feed, searched in November and December only. The ALTERNATE advent page is seasonal now too.
