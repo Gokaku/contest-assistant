@@ -66,6 +66,8 @@ def strict(monkeypatch):
     "http://169.254.169.254/latest/meta-data", "file:///etc/passwd", "javascript:alert(1)", "ftp://x.de/a",
     "http://[64:ff9b::c0a8:101]/", "https://[64:ff9b:1::a00:1]/",          # LAN addresses wrapped in NAT64
     "http://example.com:8123/", "https://example.com:22/",                 # only the normal web ports
+    "http://100.100.100.100/", "http://127.1/", "http://[::ffff:192.168.1.1]/", "http://[fd00::1]/",
+    "http://224.0.0.1/", "http://[ff02::1]/",                               # Tailscale, shorthand, multicast
 ])
 def test_private_and_odd_urls_blocked(strict, url):
     with pytest.raises(strict.BlockedURL):

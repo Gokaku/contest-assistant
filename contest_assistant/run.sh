@@ -3,7 +3,8 @@
 # Falls back to the old behaviour if the user or su-exec are missing, so the add-on always starts.
 set -e
 if id app >/dev/null 2>&1 && command -v su-exec >/dev/null 2>&1; then
-  chown -R app:app /data
+  # -h: a symlink in /data changes the link itself, never the file it points to
+  chown -R -h app:app /data
   exec su-exec app:app python3 -u /app/main.py
 fi
 echo "Warning: running as root (su-exec or user 'app' missing)" >&2
