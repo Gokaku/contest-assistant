@@ -1,5 +1,6 @@
 """1.3.0: auto-fill userscript, entry reports, thank-you mails, 'Did you enter?' – and the safety rules."""
 import json
+import re
 import sqlite3
 import sys
 import time
@@ -7,6 +8,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 import pytest
+
 import requests
 from playwright.sync_api import expect
 
@@ -403,7 +405,31 @@ def test_setup_script_panel(page, app_url):
     page.get_by_role("tab", name="Setup").click()
     page.get_by_label("Home Assistant address in your home network").fill("192.168.1.20")
     href = page.locator("#instscript").get_attribute("href")
-    assert href.startswith("api/userscript.user.js?host=192.168.1.20&port=")
+    assert re.fullmatch(r"api/userscript/192\.168\.1\.20/\d+/contest-assistant\.user\.js", href)
     code = requests.get(app_url + href).text
     assert "// @connect      192.168.1.20" in code and "http://192.168.1.20:" in code
     page.locator("#script").screenshot(path=SHOTS / "12_script_setup.png")
+
+
+def test_script_path_ends_in_user_js_and_checks_the_host(app_url):
+    ok = requests.get(app_url + "api/userscript/192.168.1.20/8098/contest-assistant.user.js")
+    assert ok.status_code == 200 and "http://192.168.1.20:8098" in ok.text
+    assert ok.headers["Content-Type"].startswith("text/plain")
+    bad = requests.get(app_url + "api/userscript/evil.com%0A%2F%2F%20%40connect%20%2A/8098/contest-assistant.user.js")
+    assert bad.status_code in (400, 404) and "@connect" not in bad.text
+    assert requests.get(app_url + "api/userscript/192.168.1.20/0/contest-assistant.user.js").status_code == 400
+
+
+def test_install_help_in_home_assistant_app(browser, app_url):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844},
+                              user_agent="Mozilla/5.0 (Linux; Android 14) Home Assistant/2026.11.0-1234")
+    page = ctx.new_page()
+    try:
+        page.goto(app_url)
+        page.get_by_role("tab", name="Setup").click()
+        page.get_by_label("Home Assistant address in your home network").fill("192.168.1.20")
+        page.locator("#instscript").click()
+        expect(page.locator("#scripthelp")).to_contain_text("can’t install scripts")
+        assert len(ctx.pages) == 1                                   # no new tab opened
+    finally:
+        ctx.close()

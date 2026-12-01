@@ -348,6 +348,7 @@ async function showSetup(version=renderVersion){
       <input id="hahost" autocomplete="off" spellcheck="false" placeholder="e.g. 192.168.1.20 or homeassistant.local">
       <input id="haport" class="port" inputmode="numeric" aria-label="Report port"></div>
     <div class="row"><a class="pb main" id="instscript" href="#" target="_blank" rel="noopener noreferrer">Install script</a><button class="pb" id="cpyscript">Copy script</button></div>
+    <p id="scripthelp" role="status"></p>
     <p id="scriptmsg">${s.last_report_at ? 'Last entry reported: ' + fmtTs(s.last_report_at) : 'No entries reported yet.'}</p>
     <div class="row"><button class="b quiet" id="resetkey">Reset secret key</button></div></div>
   <div class="panel"><h2>Set up the Fill in bookmark</h2>
@@ -386,10 +387,19 @@ async function showSetup(version=renderVersion){
   let saved = {}; try { saved = JSON.parse(localStorage.getItem('ca-script') || '{}'); } catch {}
   h.value = saved.host || (/^(\d+\.){3}\d+$|\.local$/.test(location.hostname) ? location.hostname : '');
   pt.value = saved.port || s.report_port;
-  const scriptUrl = () => `api/userscript.user.js?host=${encodeURIComponent(h.value.trim())}&port=${encodeURIComponent(pt.value.trim())}`;
+  const scriptUrl = () => `api/userscript/${encodeURIComponent(h.value.trim())}/${encodeURIComponent(pt.value.trim())}/contest-assistant.user.js`;
   const sync = () => { $('#instscript').href = scriptUrl(); try { localStorage.setItem('ca-script', JSON.stringify({host:h.value.trim(), port:pt.value.trim()})); } catch {} };
   h.oninput = pt.oninput = sync; sync();
-  $('#instscript').onclick = e => { if(!h.value.trim()){ e.preventDefault(); toast('Enter your Home Assistant address first'); } };
+  $('#instscript').onclick = e => {
+    if(!h.value.trim()){ e.preventDefault(); toast('Enter your Home Assistant address first'); return; }
+    // The Home Assistant app can't run Tampermonkey and often ignores links to new tabs
+    if(/Home ?Assistant\//i.test(navigator.userAgent)){
+      e.preventDefault();
+      $('#scripthelp').textContent = 'The Home Assistant app can’t install scripts. Open Home Assistant in Firefox with Tampermonkey (or on a computer) and tap Install script there.';
+      return;
+    }
+    $('#scripthelp').textContent = 'Nothing happened? Tampermonkey isn’t installed in this browser, or it didn’t recognise the script. Tap Copy script, then in Tampermonkey: Create a new script, paste, save.';
+  };
   $('#cpyscript').onclick = async () => {
     if(!h.value.trim()) return toast('Enter your Home Assistant address first');
     const r = await fetch(scriptUrl());

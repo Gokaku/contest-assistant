@@ -725,10 +725,13 @@ def get_bookmarklet():
 
 
 @app.get("/api/userscript.user.js")
-def get_userscript():
-    host = request.args.get("host", "").strip()
+@app.get("/api/userscript/<host>/<port>/contest-assistant.user.js")
+def get_userscript(host=None, port=None):
+    # Tampermonkey only offers to install addresses that end in .user.js, so the UI puts host and port in the
+    # path. The query form stays for links from older versions.
+    host = (host if host is not None else request.args.get("host", "")).strip()
     try:
-        port = int(request.args.get("port", REPORT_PORT))
+        port = int(port if port is not None else request.args.get("port", REPORT_PORT))
     except ValueError:
         port = 0
     if not userscript.valid_host(host) or not 0 < port < 65536:

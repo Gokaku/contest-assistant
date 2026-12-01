@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.1
+
+- **Install script works more reliably:** the script's address now ends in `.user.js`, so Tampermonkey recognises it and offers to install it. Old links keep working.
+- **Hint in the Home Assistant app:** tapping *Install script* there now explains that the app can't run Tampermonkey and that you should open Home Assistant in Firefox. In a browser, a hint below the button says what to do if nothing happens (*Copy script* and paste it into Tampermonkey).
+
 ## 1.7.0
 
 - **Sorted by recommendation:** the New list puts good, big prizes with real chances first. The score weighs the prize type and stated value, your interests, the number of winners, daily chances, the legit score, how much effort entering takes, established retailers and giveaways ending within three days. The top three show “★ Top pick”, every ticket shows why. Switch to *Ending soon*, *Highest value* or *Newest* at the top of the list; your choice is remembered. Push notifications for new finds list the best ones first.
