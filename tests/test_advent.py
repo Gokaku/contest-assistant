@@ -75,6 +75,10 @@ def test_advent_calendar_campaigns(fin, text):
     "Adventskalender gewinnen – wir verlosen 3 Müsli-Adventskalender. Jeden Morgen im Dezember ein neues Türchen.",
     "Gewinne einen Beauty-Adventskalender mit 24 Türchen voller Pflegeprodukte",
     "Täglich frische Brötchen – unser Bäcker ist für Sie da",     # daily, but no calendar
+    "Wir verlosen 3 LEGO Adventskalender – 24 Tage voller Spaß",
+    "Gewinne den Schoko-Adventskalender: Hinter jedem Türchen wartet eine Überraschung",
+    "Wir verlosen einen Adventskalender mit täglich einem Stück Schokolade",
+    "Gewinne einen Adventskalender, der dir täglich Freude macht",
 ])
 def test_calendar_as_prize_is_not_daily(fin, text):
     finder, _ = fin
@@ -85,7 +89,8 @@ def test_advent_page_without_static_form_is_confirmed(fin):
     finder, _ = fin
     res = inspect(finder, ADVENT_PAGE)
     assert res["advent"] and res["daily"] and res["confirmed"]
-    assert res["ends"] == "2026-12-24" and finder.ADVENT_ASSUMED_END in res["good"]
+    # the assumed date is kept apart: no legit-score bonus, not a stated closing date
+    assert res["ends"] is None and res["assumed_end"] == "2026-12-24"
     assert finder.ADVENT_GOOD in res["good"] and res["active"] == "running"
 
 
@@ -161,6 +166,9 @@ def test_unwrap_only_follows_web_targets(fin):
     ("Personen mit Wohnsitz außerhalb Deutschlands sind ausgeschlossen.", None),
     ("Mitarbeiter mit Wohnsitz in Österreich sind von der Teilnahme ausgeschlossen.", None),
     ("Open to legal residents of Germany only.", {"de"}),
+    ("Wir speichern Name, Wohnsitz und E-Mail auf Servern in Deutschland.", None),       # privacy text
+    ("Teilnahmeberechtigt sind Personen mit Wohnsitz in Deutschland, Mitarbeiter sind ausgeschlossen.", {"de"}),
+    ("Teilnahmeberechtigt sind alle, ausgenommen Personen mit Wohnsitz in Österreich.", None),
     ("Keine Angaben zum Wohnort.", None),
 ])
 def test_eligible_countries(fin, text, countries):
@@ -171,6 +179,7 @@ def test_eligible_countries(fin, text, countries):
 @pytest.mark.parametrize("cfg,code", [
     ({"country": "Deutschland"}, "de"), ({"country": "DE"}, "de"), ({"country": "Österreich"}, "at"),
     ({"country": "Schweiz"}, "ch"), ({"postal_code": "10115"}, "de"), ({"postal_code": "1010"}, None), ({}, None),
+    ({"country": "France", "postal_code": "75001"}, None), ({"country": "Italia", "postal_code": "00100"}, None),
 ])
 def test_home_country(fin, cfg, code):
     import entry_rules
@@ -215,3 +224,48 @@ def test_advent_directory_is_never_an_entry_page(fin):
     assert "adventskalender-gewinnspiele.de" in finder.DIRECTORIES
     res = inspect(finder, ADVENT_PAGE, url="https://www.adventskalender-gewinnspiele.de/kalender/x.html")
     assert not res["confirmed"] and finder.DIRECTORY_FLAG in res["flags"]
+
+
+def test_assumed_end_is_set_after_the_checks(fin, monkeypatch):
+    finder, _ = fin
+    page = ADVENT_PAGE.replace("Vom 1. bis 24. Dezember wartet", "Hier wartet")
+
+    class Response:
+        status_code, url, headers = 200, "https://www.beispielverlag.de/adventskalender", {}
+        content = page.encode()
+
+        def raise_for_status(self):
+            pass
+    monkeypatch.setattr(finder.net, "get", lambda *a, **k: Response())
+    a = finder.analyze("https://www.beispielverlag.de/adventskalender", follow=False)
+    assert a["confirmed"] and a["ends_assumed"] and a["ends"] == "2026-12-24"
+    assert finder.ADVENT_ASSUMED_END in a["good"]
+    row = {"ends": "2026-12-31", "url_final": a["url_final"]}
+    assert finder._merged_end(row, a, a["url_final"]) == "2026-12-31"      # a stored date wins over a guess
+    assert finder._merged_end({"ends": None, "url_final": "x"}, a, a["url_final"]) == "2026-12-24"
+
+
+def test_changing_the_country_re_sorts_tickets(fin):
+    finder, store = fin
+    store.x("INSERT INTO giveaways(url,url_final,title,domain,status,score,active,flags,countries,found_at) "
+            "VALUES('https://at.at/a','https://at.at/a','AT only','at.at','new',80,'running','[]','[\"at\"]',1)")
+    assert finder.apply_eligibility({"country": "Deutschland", "min_score": 60}) == 1
+    g = store.q("SELECT status, flags FROM giveaways WHERE title='AT only'", one=True)
+    assert g["status"] == "filtered" and g["flags"] == ["Not open to residents of your country"]
+    assert finder.apply_eligibility({"country": "Österreich", "min_score": 60}) == 1
+    g = store.q("SELECT status, flags FROM giveaways WHERE title='AT only'", one=True)
+    assert g["status"] == "new" and g["flags"] == []
+    assert finder.apply_eligibility({"country": "Österreich", "min_score": 60}) == 0
+
+
+def test_manual_daily_mark_survives_recheck(fin, site):
+    finder, store = fin
+    gid, _ = finder.add(f"{site}/good.html", cfg={"min_score": 60})
+    store.x("UPDATE giveaways SET daily=1, checked_at=0 WHERE id=?", (gid,))
+    row = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
+    finder._replace_analysis(row, finder.analyze(f"{site}/good.html"), {"min_score": 60})
+    assert store.q("SELECT daily FROM giveaways WHERE id=?", (gid,), one=True)["daily"] == 1
+    store.x("UPDATE giveaways SET daily=1, checked_at=0, discovery_version=3 WHERE id=?", (gid,))
+    row = store.q("SELECT * FROM giveaways WHERE id=?", (gid,), one=True)
+    finder._replace_analysis(row, finder.analyze(f"{site}/good.html"), {"min_score": 60})
+    assert store.q("SELECT daily FROM giveaways WHERE id=?", (gid,), one=True)["daily"] == 0   # pre-1.7.0 guess reset

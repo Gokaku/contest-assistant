@@ -126,11 +126,17 @@ COUNTRIES = {
 }
 COUNTRY_CODES = {"de": "de", "d": "de", "deu": "de", "at": "at", "a": "at", "aut": "at", "ch": "ch", "che": "ch",
                  "li": "li", "lie": "li", "lu": "lu", "lux": "lu"}
-RESIDENCE = re.compile(r"\b(?:hauptwohnsitz|wohnsitz|gewöhnliche[mn]? aufenthalt|ständige[mn]? aufenthalt|wohnhaft|"
-                       r"residents?\s+of|resident\s+in|legal\s+residents?)\b(?P<rest>[^.;:!?]{0,160})", re.I)
+_RESIDENCE = (r"(?:hauptwohnsitz|wohnsitz|gewöhnliche[mn]?\s+aufenthalt|ständige[mn]?\s+aufenthalt|wohnhaft|"
+              r"residents?\s+of|resident\s+in|legal\s+residents?|living\s+in)")
+# Only sentences about who may enter count – "Wir speichern Name und Wohnsitz in Deutschland" (privacy text) doesn't.
+ELIGIBILITY = re.compile(
+    r"\b(?P<lead>teilnahmeberechtigt|teilnehmen\s+(?:dürfen|können)|teilnahme\s+(?:ist\s+)?(?:nur|ausschließlich)"
+    r"|berechtigt\s+sind|open\s+to|eligible|entrants\s+must)\b(?P<between>[^.;:!?]{0,120}?)\b" + _RESIDENCE +
+    r"\b(?P<rest>[^.;:!?]{0,160})", re.I)
 OPEN_WIDE = re.compile(r"\beu\b|europäischen union|european union|\bewr\b|\beuropa\b|\beurope\b|weltweit|worldwide", re.I)
-EXCLUSION = re.compile(r"ausgeschlossen|nicht\s+(?:teilnahme|berechtigt|zugelassen)|außerhalb|ausserhalb|excluded|"
-                       r"not\s+eligible|outside", re.I)
+# "… sind ausgeschlossen", "außerhalb …", "ausgenommen …": what follows names who may NOT enter
+EXCLUSION = re.compile(r"ausgeschlossen|ausgenommen|nicht\s+(?:teilnahme|berechtigt|zugelassen)|außerhalb|ausserhalb|"
+                       r"excluded|except|not\s+eligible|outside", re.I)
 DACH = re.compile(r"\bdach\b|d-a-ch", re.I)
 
 
@@ -138,10 +144,12 @@ def eligible_countries(texts):
     """Countries named as the place of residence entrants need, or None if the rules don't restrict it."""
     found = set()
     for text in texts:
-        for m in RESIDENCE.finditer(text or ""):
+        for m in ELIGIBILITY.finditer(text or ""):
+            if EXCLUSION.search(m["between"]):
+                continue
             rest = m["rest"]
-            if EXCLUSION.search(rest):
-                continue        # "… mit Wohnsitz außerhalb …" / "… sind ausgeschlossen" names who may NOT enter
+            if cut := EXCLUSION.search(rest):
+                rest = rest[:cut.start()]
             if OPEN_WIDE.search(rest):
                 return None
             if DACH.search(rest):
@@ -151,14 +159,15 @@ def eligible_countries(texts):
 
 
 def home_country(cfg):
-    """The country from your profile; a five-digit postal code means Germany."""
+    """The country from your profile. Only with no country set does a five-digit postal code mean Germany
+    (France, Italy and others use five digits too)."""
     value = str(cfg.get("country") or "").strip()
-    code = COUNTRY_CODES.get(value.lower().strip("."))
-    if not code:
-        code = next((c for c, rx in COUNTRIES.items() if rx.fullmatch(value) or rx.search(value)), None) if value else None
-    if not code and re.fullmatch(r"\d{5}", str(cfg.get("postal_code") or "").strip()):
-        code = "de"
-    return code
+    if value:
+        code = COUNTRY_CODES.get(value.lower().strip("."))
+        return code or next((c for c, rx in COUNTRIES.items() if rx.search(value)), None)
+    if re.fullmatch(r"\d{5}", str(cfg.get("postal_code") or "").strip()):
+        return "de"
+    return None
 
 
 def form_requirements(content):

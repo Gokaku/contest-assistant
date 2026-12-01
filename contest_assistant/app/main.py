@@ -756,6 +756,7 @@ def run_now(job):
 if __name__ == "__main__":
     try:
         finder.refilter_directories()
+        finder.apply_eligibility(config.load())
     except Exception:  # noqa: BLE001
         log.exception("Couldn't re-sort directory entries")
     threading.Thread(target=scheduler, daemon=True).start()

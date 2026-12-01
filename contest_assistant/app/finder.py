@@ -71,15 +71,21 @@ DAILY_RE = re.compile(
 # Advent calendar campaigns open a new door with a new draw every day. "Adventskalender gewinnen" on its own
 # is a one-off giveaway with a calendar as the prize, so a calendar mention alone isn't a daily giveaway.
 ADVENT_MENTION = re.compile(r"adventskalender|advent\s+calendar|türchen", re.I)
-# a daily draw: "täglich gewinnen", "Tagespreis", "hinter jedem Türchen ein Gewinn", "24 Chancen"
-_DAILY_WORD = r"(?:täglich\w*|jeden\s+tag|tag\s+für\s+tag|every\s+day|daily)"
-_WIN_WORD = r"(?:gewinn|preis|verlos|chance|mitmach|teilnehm|mitspiel|win\b|prize)"
+# A daily draw, tied closely to winning: "täglich gewinnen", "jeden Tag die Chance", "Tagespreis",
+# "hinter jedem Türchen wartet ein Gewinn", "24 Chancen". Product copy of a calendar prize ("hinter jedem Türchen
+# eine Überraschung", "24 Tage voller Spaß", "täglich ein Stück Schokolade") doesn't count.
 ADVENT_DAILY = re.compile(
-    _DAILY_WORD + r"\W+(?:\w+\W+){0,6}?" + _WIN_WORD +
-    r"|(?:gewinn|preis|verlos|chance)\w*\W+(?:\w+\W+){0,4}?" + _DAILY_WORD + r"\b"
+    r"\btäglich\w*\W+(?:\w+\W+){0,2}?(?:gewinnen|gewinnt|gewinnchance|mitmach|teilnehm|mitspiel)"
+    r"|\btäglich\w*\W+(?:\w+\W+){0,5}?(?:gewinne|preise|verlosung)\b"
+    r"|\bjede[nm]\s+tag\W+(?:\w+\W+){0,3}?(?:gewinn|chance|mitmach|teilnehm|mitspiel)"
+    r"|\btag\s+für\s+tag\W+(?:\w+\W+){0,3}?(?:gewinn|chance)"
+    r"|\bgewinn\w*\W+(?:sie\W+|du\W+|ihr\W+)?täglich\b"
+    r"|\btägliche[nsmr]?\s+(?:gewinnspiel|verlosung|gewinn|preis|chance)"
     r"|\btages(?:preis|gewinn)"
-    r"|hinter\s+(?:jedem|dem\s+heutigen)\s+türchen\W+(?:\w+\W+){0,4}?(?:gewinn|preis|verlos|chance|überraschung)"
-    r"|\b24\s+(?:tage|chancen|gewinnchancen|tagespreise|days|chances)\b",
+    r"|\bhinter\s+(?:jedem|dem\s+heutigen)\s+türchen\W+(?:\w+\W+){0,3}?(?:gewinn|preis|verlosung|chance)"
+    r"|\b(?:gewinn|preis)\w*\s+hinter\s+(?:jedem|dem\s+heutigen)\s+türchen"
+    r"|\b24\s+(?:gewinn)?chancen\b|\b24\s+chances\b"
+    r"|\b(?:win|prizes?)\s+every\s+day\b|\bdaily\s+(?:prizes?|draws?|chances?)\b",
     re.I,
 )
 ADVENT_ASSUMED_END = "Advent calendar – end date assumed (24 December)"
@@ -299,7 +305,7 @@ def _result(url):
             "category": None, "prizes": None, "answer": None, "domain": urlparse(url).hostname, "url_final": url,
             "via": None, "organizer_url": None, "confirmed": False, "entry_evidence": {}, "entry_effort": None,
             "prize_kind": None, "prize_mention": None, "advertised_value": None, "campaign_aliases": [],
-            "advent": False, "countries": None}
+            "advent": False, "countries": None, "assumed_end": None, "ends_assumed": False}
 
 
 def _page_content(soup):
@@ -362,17 +368,18 @@ def _describe(res, text, terms, summary=""):
     res["advent"] = is_advent(f"{res['title'] or ''} {summary} {text[:20_000]}")
     res["daily"] = bool(DAILY_RE.search(text)) or res["advent"]
     today = date.today()
+    res["assumed_end"] = None
     if res["advent"] and not res["ends"] and today.month in (11, 12):
-        # Advent calendars without a stated closing date stop after the 24th door.
-        res["ends"] = date(today.year, 12, 24).isoformat()
-        res["good"].append(ADVENT_ASSUMED_END)
+        # Advent calendars without a stated closing date stop after the 24th door. Kept apart from a stated
+        # date: it doesn't count for the legit score or the checks that need a real closing date.
+        res["assumed_end"] = date(today.year, 12, 24).isoformat()
     res["prize_kind"], res["prize_mention"], res["advertised_value"] = prizes.describe(res["title"], text)
     res["category"] = detect_category(res["prize_mention"] or res["title"], text)
     if prizes.VOUCHER.search(res["prize_mention"] or res["title"] or ""):
         res["category"] = "vouchers"
     res["prizes"] = prize_count(text)
     res["answer"] = answer_hint(text[:20_000])
-    if ENDED_RE.search(text) or (res["ends"] and res["ends"] < date.today().isoformat()):
+    if ENDED_RE.search(text) or ((res["ends"] or res["assumed_end"] or "9999") < date.today().isoformat()):
         res["active"] = "ended"
     else:
         window = next((match for copy in (text, *terms) if (match := DATE_RANGE.search(copy))), None)
@@ -505,7 +512,7 @@ def _inspect_page(res, content, legal_links, summary=""):
     # They count when the organizer names itself and its privacy policy, has no red flags at all and the
     # calendar is still running.
     advent_calendar = (res["advent"] and url.startswith("https://") and res["active"] == "running" and
-                       bool(res["ends"]) and {"Imprint", "Privacy policy"} <= set(res["good"]) and
+                       bool(res["ends"] or res["assumed_end"]) and {"Imprint", "Privacy policy"} <= set(res["good"]) and
                        not _red_flags(contest_copy))
     res["confirmed"] = campaign and terms_readable and res["active"] != "unknown" and (
         (has_form and {"Imprint", "Terms and conditions"} <= set(res["good"])) or
@@ -656,6 +663,11 @@ def analyze(url, follow=True, suggested=()):
         res["score"] = min(res["score"], 45)
     if set(res["flags"]) & HARD_FLAGS:
         res["score"] = min(res["score"], 20)
+    res["ends_assumed"] = bool(not res["ends"] and res.get("assumed_end"))
+    if res["ends_assumed"]:
+        res["ends"] = res["assumed_end"]
+        if ADVENT_ASSUMED_END not in res["good"]:
+            res["good"].append(ADVENT_ASSUMED_END)
     findings = set(res["flags"] + res["good"])
     for key in rules.CHECKS:
         if rules.CHECK_LABELS[key][0] in findings and res["entry_evidence"].get(key, {}).get("state") != "required":
@@ -732,6 +744,17 @@ def _better_entry(row, analysis, status):
             analysis["entry_effort"] == "form" and rules.established(analysis["url_final"]))
 
 
+def _merged_end(row, a, final):
+    """A stated closing date wins; an assumed one (advent calendars) never replaces a stored date."""
+    if a["ends"] and not a.get("ends_assumed"):
+        return a["ends"]
+    return (row["ends"] if final == row["url_final"] and row["ends"] else None) or a["ends"]
+
+
+def _countries_json(a):
+    return json.dumps(a["countries"]) if a.get("countries") else None
+
+
 def _replace_analysis(row, a, cfg, extra_keys=()):
     title = a["title"] or row["title"]
     status, category, flags = _classification(a, title, cfg, row["source"] == "manual")
@@ -756,12 +779,15 @@ def _replace_analysis(row, a, cfg, extra_keys=()):
             return other["id"], False
         updated = conn.execute(
             "UPDATE giveaways SET url_final=?,domain=?,title=?,ends=?,score=?,flags=?,good=?,status=?,active=?,"
-            "checked_at=?,daily=?,advent=?,category=?,prizes=?,answer=COALESCE(?,answer),organizer_url=?,discovery_version=?,"
+            # daily: tickets from before 1.7.0 got it from a calendar mention alone, so it's set again; after that
+            # a daily mark (also one set by hand) is kept
+            "checked_at=?,daily=CASE WHEN discovery_version < 4 THEN ? ELSE MAX(daily, ?) END,advent=?,countries=?,"
+            "category=?,prizes=?,answer=COALESCE(?,answer),organizer_url=?,discovery_version=?,"
             "prize_kind=?,prize_mention=?,advertised_value=?,entry_evidence=?,entry_effort=? "
             "WHERE id=? AND status=? AND checked_at IS ? AND duplicate_of IS NULL",
-            (final, a["domain"], title, a["ends"] or (row["ends"] if final == row["url_final"] else None),
+            (final, a["domain"], title, _merged_end(row, a, final),
              a["score"], flags, json.dumps(a["good"], ensure_ascii=False), status, a["active"], time.time(), int(a["daily"]),
-             int(a["advent"]), category, a["prizes"], a["answer"], a["organizer_url"], DISCOVERY_VERSION,
+             int(a["daily"]), int(a["advent"]), _countries_json(a), category, a["prizes"], a["answer"], a["organizer_url"], DISCOVERY_VERSION,
              *_discovery_details(a, title), row["id"], row["status"], row["checked_at"]),
         )
         if updated.rowcount:
@@ -804,11 +830,12 @@ def add(url, title=None, source="manual", cfg=None, manual=False, answer=None, s
         else:
             gid = conn.execute(
                 "INSERT INTO giveaways(url,url_final,title,source,domain,ends,score,flags,good,status,found_at,"
-                "active,checked_at,daily,advent,category,prizes,answer,organizer_url,discovery_version,prize_kind,prize_mention,"
-                "advertised_value,entry_evidence,entry_effort) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "active,checked_at,daily,advent,countries,category,prizes,answer,organizer_url,discovery_version,prize_kind,"
+                "prize_mention,advertised_value,entry_evidence,entry_effort) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (url, a["url_final"], title, source, a["domain"], a["ends"], a["score"], flags,
                  json.dumps(a["good"], ensure_ascii=False), status, time.time(), a["active"], time.time(),
-                 int(a["daily"]), int(a["advent"]), category, a["prizes"], answer or a["answer"], a["organizer_url"], version,
+                 int(a["daily"]), int(a["advent"]), _countries_json(a), category, a["prizes"], answer or a["answer"], a["organizer_url"], version,
                  *_discovery_details(a, title)),
             ).lastrowid
             store.link_campaign(conn, keys, gid)
@@ -837,6 +864,38 @@ def refilter_directories():
     return moved
 
 
+def apply_eligibility(cfg):
+    """Re-sort New and Filtered tickets after the country in your details changed (or was set)."""
+    home = rules.home_country(cfg)
+    min_score = int(cfg.get("min_score", 60))
+    changed = 0
+    with store.transaction() as conn:
+        rows = [store._row(r) for r in conn.execute(
+            "SELECT id,status,score,active,flags,countries FROM giveaways WHERE status IN ('new','filtered') "
+            "AND duplicate_of IS NULL AND (countries IS NOT NULL OR flags LIKE ?)", (f"%{rules.NOT_ELIGIBLE}%",))]
+        for g in rows:
+            try:
+                countries = json.loads(g["countries"] or "null") or []
+            except ValueError:
+                countries = []
+            had = rules.NOT_ELIGIBLE in g["flags"]
+            should = bool(home and countries and home not in countries)
+            if had == should:
+                continue
+            flags = [f for f in g["flags"] if f != rules.NOT_ELIGIBLE] + ([rules.NOT_ELIGIBLE] if should else [])
+            status = g["status"]
+            if should and status == "new":
+                status = "filtered"
+            elif not should and status == "filtered" and (g["score"] or 0) >= min_score and g["active"] != "ended" and not (
+                    set(flags) & (HARD_FLAGS | {rules.NOT_CONFIRMED}) or
+                    any(f.startswith(("Blocked word:", "Not interested:")) for f in flags)):
+                status = "new"
+            conn.execute("UPDATE giveaways SET status=?, flags=? WHERE id=?",
+                         (status, json.dumps(flags, ensure_ascii=False), g["id"]))
+            changed += 1
+    return changed
+
+
 def recheck(limit=40, max_age_h=20, cfg=None):
     """Refresh participation checks on New tickets and check whether entered giveaways have ended."""
     rows = store.q(
@@ -857,10 +916,10 @@ def recheck(limit=40, max_age_h=20, cfg=None):
         if g["status"] == "new" and (a["active"] != "unknown" or set(a["flags"]) & HARD_FLAGS or unverified_legacy):
             _replace_analysis(g, a, cfg or {})
         elif a["active"] != "unknown":
-            store.x("UPDATE giveaways SET active=?, ends=COALESCE(?, ends), checked_at=?, daily=MAX(daily, ?), "
-                    "advent=MAX(advent, ?) WHERE id=? AND status=? AND checked_at IS ?",
-                    (a["active"], a["ends"], time.time(), int(a["daily"]), int(a.get("advent", False)),
-                     g["id"], g["status"], g["checked_at"]))
+            store.x("UPDATE giveaways SET active=?, ends=CASE WHEN ? THEN COALESCE(ends, ?) ELSE COALESCE(?, ends) END, "
+                    "checked_at=?, daily=MAX(daily, ?), advent=MAX(advent, ?) WHERE id=? AND status=? AND checked_at IS ?",
+                    (a["active"], int(a.get("ends_assumed", False)), a["ends"], a["ends"], time.time(), int(a["daily"]),
+                     int(a.get("advent", False)), g["id"], g["status"], g["checked_at"]))
         else:
             store.x("UPDATE giveaways SET checked_at=?, discovery_version=? WHERE id=? AND status=? AND checked_at IS ?",
                     (time.time(), DISCOVERY_VERSION, g["id"], g["status"], g["checked_at"]))
@@ -1044,6 +1103,7 @@ def read_source(url):
 
 def run(cfg):
     refilter_directories()
+    apply_eligibility(cfg)
     sources = active_sources(cfg)
     if not sources:
         return {"note": "No sources switched on", **recheck(cfg=cfg)}

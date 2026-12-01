@@ -111,6 +111,7 @@ MIGRATIONS = [
     ("ignore_reason", "TEXT"),
     ("duplicate_of", "INTEGER"),
     ("advent", "INTEGER NOT NULL DEFAULT 0"),   # advent calendar: a new door (and draw) every day
+    ("countries", "TEXT"),                      # JSON list of countries the rules limit entry to, if any
 ]
 
 _lock = threading.RLock()

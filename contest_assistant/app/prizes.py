@@ -93,7 +93,7 @@ def priority(category, kind, value=None, effort=None, learned=None):
 
 # --- recommendation: good, big and likely prizes first ------------------------------------------
 EFFORT_POINTS = {"form": 3, None: 0, "quiz": -3, "account": -6, "newsletter": -8, "instagram": -8}
-OFFICIAL_LABEL = "Established retailer"
+from entry_rules import OFFICIAL as OFFICIAL_LABEL  # noqa: E402
 SORTS = ("recommended", "ending", "value", "newest")
 
 
