@@ -143,7 +143,7 @@ def with_open(rows):
         if (g.get("status") in ("new", "entered") and (g.get("score") or 0) >= min_score and
                 host and url.startswith("https://") and base_domain(host) not in finder.SOCIAL and
                 not entry_rules.risky_domain(host) and
-                not set(g.get("flags") or []) & (finder.HARD_FLAGS | {entry_rules.NOT_CONFIRMED})):
+                not set(g.get("flags") or []) & (finder.HARD_FLAGS | {entry_rules.NOT_CONFIRMED, entry_rules.NO_AUTOFILL})):
             host = host.removeprefix("www.")
             exp = int(time.time()) + MARKER_TTL
             g["open_host"], g["open_exp"], g["open_sig"] = host, exp, sign(f"{g['id']}~{host}~{exp}")
@@ -165,17 +165,14 @@ def fonts(name):
     return send_from_directory(os.path.join(HERE, "static", "fonts"), name, max_age=31536000)
 
 
-def _new_giveaways(likes, dislikes):
-    options = store.q("SELECT id,category,prize_kind,advertised_value,entry_effort,ends,prizes,score,good "
-                      "FROM giveaways WHERE status='new' AND duplicate_of IS NULL")
+def _new_giveaways(likes, dislikes, sort="recommended"):
+    options = store.q("SELECT id,title,category,prize_kind,advertised_value,entry_effort,ends,prizes,score,good,"
+                      "daily,advent,found_at,flags FROM giveaways WHERE status='new' AND duplicate_of IS NULL")
     learned = store.learned_preferences()
     for g in options:
         g["interest"] = prizes.preference(g["category"], g["prize_kind"], likes, dislikes) > 0
-        g["priority"] = prizes.priority(g["category"], g["prize_kind"], g["advertised_value"], g["entry_effort"], learned)
-        if entry_rules.OFFICIAL in g["good"]:
-            g["priority"] += 3
-    options.sort(key=lambda g: (not g["interest"], -g["priority"], g["ends"] or "9999-12-31",
-                                -(g["prizes"] or 1), -(g["score"] or 0), g["id"]))
+        g["recommend"], g["reasons"] = prizes.recommendation(g, likes, dislikes, learned)
+    options.sort(key=prizes.sort_key(sort))
     selected = options[:300]
     if not selected:
         return []
@@ -183,7 +180,8 @@ def _new_giveaways(likes, dislikes):
     marks = ",".join("?" * len(ids))
     rows = {g["id"]: g for g in store.q(
         f"SELECT * FROM giveaways WHERE id IN ({marks}) AND status='new' AND duplicate_of IS NULL", tuple(ids))}
-    return [dict(rows[g["id"]], interest=g["interest"]) for g in selected if g["id"] in rows]
+    return [dict(rows[g["id"]], interest=g["interest"], recommend=g["recommend"], reasons=g["reasons"])
+            for g in selected if g["id"] in rows]
 
 
 @app.get("/api/giveaways")
@@ -192,7 +190,8 @@ def list_giveaways():
     likes = set(store.get_setting("interests", []) or []) & finder.INTERESTS.keys()
     dislikes = set(store.get_setting("dislikes", []) or []) & finder.INTERESTS.keys()
     if status == "new":
-        return jsonify(with_open(_new_giveaways(likes, dislikes)))
+        sort = request.args.get("sort", "recommended")
+        return jsonify(with_open(_new_giveaways(likes, dislikes, sort if sort in prizes.SORTS else "recommended")))
     statuses = ("filtered", "ignored") if status == "filtered" else (status,)
     order = ("entered_at DESC" if status in ("entered", "won")
              else "CASE WHEN ends IS NULL THEN 1 ELSE 0 END, ends ASC, COALESCE(prizes,1) DESC, score DESC")
@@ -254,13 +253,16 @@ def set_status(gid):
 
 @app.post("/api/giveaways/<int:gid>/entered-today")
 def entered_today(gid):
-    store.x("UPDATE giveaways SET last_entry_at=?, entries=entries+1 WHERE id=?", (time.time(), gid))
+    # one entry per day: tapping twice (or the script and you both reporting) still counts once
+    store.mark_entered(gid)
+    notify.update_sensors()
     return jsonify({"ok": True})
 
 
 @app.post("/api/giveaways/<int:gid>/daily")
 def set_daily(gid):
-    store.x("UPDATE giveaways SET daily=? WHERE id=?", (1 if body().get("daily") else 0, gid))
+    daily = 1 if body().get("daily") else 0
+    store.x("UPDATE giveaways SET daily=?, daily_manual=? WHERE id=?", (daily, daily, gid))
     return jsonify({"ok": True})
 
 
@@ -757,6 +759,10 @@ if __name__ == "__main__":
         finder.refilter_directories()
     except Exception:  # noqa: BLE001
         log.exception("Couldn't re-sort directory entries")
+    try:
+        finder.apply_eligibility(config.load())
+    except Exception:  # noqa: BLE001
+        log.exception("Couldn't re-sort giveaways by country")
     threading.Thread(target=scheduler, daemon=True).start()
     from waitress import serve
 

@@ -6,6 +6,9 @@ const api = (p, o={}) => fetch('api/' + p, {headers:{'Content-Type':'application
 let tab = 'new';
 let renderVersion = 0;
 let MIN_SCORE = 60;
+const SORTS = [['recommended','Recommended'],['ending','Ending soon'],['value','Highest value'],['newest','Newest']];
+let SORT = 'recommended';
+try { const saved = localStorage.getItem('ca-sort'); if(SORTS.some(([k]) => k === saved)) SORT = saved; } catch {}
 // "Open giveaway" links carry a signed marker for the auto-fill script. The add-on only signs giveaways
 // that passed the legit check and use HTTPS; links that aren't http(s) are never rendered as links.
 function safeUrl(u){ return /^https?:\/\//i.test(u || '') ? u : '#'; }
@@ -41,8 +44,14 @@ async function stats(){
 
 function isEnded(g){ return g.active === 'ended' || (g.ends && g.ends < today()); }
 
-function chips(g){
+function chips(g, rank=-1){
   const out = [];
+  if(g.status === 'new' && typeof g.recommend === 'number'){
+    // "Your interest" and "Ends soon" already have their own chips
+    const why = (g.reasons||[]).filter(r => r !== 'Your interest' && r !== 'Ends soon').slice(0, 3);
+    const top = SORT === 'recommended' && rank >= 0 && rank < 3 && g.recommend >= 60;
+    if(top || why.length) out.push(`<li class="chip" data-testid="recommend" title="Recommendation ${g.recommend} of 100">${top ? '★ Top pick' : 'Why'}${why.length ? ': ' + esc(why.join(', ')) : ''}</li>`);
+  }
   // Onyx: only one coloured value per card – a due daily entry wins over the end date
   const dueToday = g.daily && g.status === 'entered' && !isEnded(g) &&
     !(g.last_entry_at && new Date(g.last_entry_at*1000).toDateString() === new Date().toDateString());
@@ -57,8 +66,9 @@ function chips(g){
   if(g.daily){
     const today_ = g.last_entry_at && new Date(g.last_entry_at*1000).toDateString() === new Date().toDateString();
     out.push(g.status === 'entered' && !isEnded(g)
-      ? (today_ ? '<li class="chip">✓ Done for today</li>' : '<li class="chip go">Daily: enter again today</li>')
-      : '<li class="chip">Daily giveaway</li>');
+      ? (today_ ? '<li class="chip">✓ Done for today</li>'
+         : `<li class="chip go">${g.advent ? 'Advent: open today’s door' : 'Daily: enter again today'}</li>`)
+      : `<li class="chip">${g.advent ? 'Advent calendar, a new door every day' : 'Daily giveaway'}</li>`);
   }
   if(g.status === 'ignored') out.push('<li class="chip">You ignored this</li>');
   const category = g.prize_kind || g.category;
@@ -113,7 +123,7 @@ function feedbackActions(g){
         data-reason="${key}">${label}</button>`).join('')}</div></details>`;
 }
 
-function ticket(g, compact=false){
+function ticket(g, compact=false, rank=-1){
   const url = esc(openHref(g));
   const open = `<a class="b main" href="${url}" target="_blank" rel="noopener noreferrer" data-testid="open" data-open="${g.id}" data-title="${esc(g.title)}">Open giveaway</a>`;
   let actions = {
@@ -140,7 +150,7 @@ function ticket(g, compact=false){
       <h3 class="t-title">${esc(g.title)}</h3>
       <div class="domain">${esc(g.domain)}</div>
       ${g.prize_mention ? `<p class="prize-mention">${esc(g.prize_mention)}</p>` : ''}
-      ${chips(g)}${entryEvidence(g)}${checks(g)}
+      ${chips(g, rank)}${entryEvidence(g)}${checks(g)}
       ${actions ? `<div class="actions">${actions}</div>` : ''}
     </div>
     <div class="t-stub" title="Legitimacy score from 0 to 100">
@@ -201,12 +211,12 @@ async function detailsPanel(){
 async function showGiveaways(status, version=renderVersion){
   await loadCats();
   const [rows, daily, details] = await Promise.all([
-    api('giveaways?status=' + status),
+    api('giveaways?status=' + status + (status === 'new' ? '&sort=' + SORT : '')),
     status === 'new' ? api('daily') : Promise.resolve([]),
     status === 'new' ? detailsPanel() : Promise.resolve('')]);
   let top = '';
   if(daily.length) top += `<h2 class="section-h">Enter again today</h2>
-      <p class="section-p">These giveaways take one entry per day. Enter, then tap Done for today.</p>
+      <p class="section-p">These giveaways and advent calendars take one entry per day. Open one and enter. When you come back, the add-on asks and offers the next one.</p>
       ${daily.map(g => ticket(g, true)).join('')}<h2 class="section-h">New giveaways</h2>`;
   if(status === 'new') top += details + `<div class="panel">
       <h2>Check a link yourself</h2>
@@ -223,7 +233,9 @@ async function showGiveaways(status, version=renderVersion){
       <button class="pb" data-run="recheck">Check end dates</button><button class="pb" data-run="mail">Check inbox</button></div>`;
   if(tab !== status || version !== renderVersion) return;
   const [h, p] = EMPTY[status];
-  $('#main').innerHTML = top + (rows.length ? rows.map(g => ticket(g)).join('') : `<div class="empty"><strong>${h}</strong>${p}</div>`);
+  if(status === 'new' && rows.length > 1) top += `<div class="row top sorts" role="group" aria-label="Sort new giveaways">
+      ${SORTS.map(([k, label]) => `<button class="pb${k === SORT ? ' main' : ''}" data-sort="${k}" aria-pressed="${k === SORT}">${label}</button>`).join('')}</div>`;
+  $('#main').innerHTML = top + (rows.length ? rows.map((g, i) => ticket(g, false, i)).join('') : `<div class="empty"><strong>${h}</strong>${p}</div>`);
   const f = $('#addform'); if(f) f.onsubmit = addUrl;
 }
 
@@ -475,7 +487,7 @@ async function loadBuiltin(){
   const list = $('#builtin');
   const r = await api('sources');
   if(!list?.isConnected || tab !== 'setup') return;
-  $('#builtin').innerHTML = r.builtin.map(s => `<li><span><b>${esc(s.label)}</b><br><small class="src">${esc(s.note)}</small>${sourceMetrics(s.metrics)}</span>
+  $('#builtin').innerHTML = r.builtin.map(s => `<li><span><b>${esc(s.label)}</b><br><small class="src">${esc(s.note)}${s.season ? ' · searched in November and December only' : ''}</small>${sourceMetrics(s.metrics)}</span>
     <label class="tick"><input type="checkbox" data-src="${esc(s.key)}" ${s.on && r.builtin_enabled ? 'checked' : ''} ${r.builtin_enabled ? '' : 'disabled'}> On</label></li>`).join('')
     + (r.builtin_enabled ? '' : '<li><span>Built-in sources are switched off in the Configuration tab (builtin_sources).</span></li>');
   $('#builtin').onchange = async e => {
@@ -503,15 +515,39 @@ async function askIfEntered(){
   if(!p || Date.now() - p.at < 8000) return;
   sessionStorage.removeItem('ca-pending');
   const g = await api('giveaways/' + p.id);
-  if(!g || g.status !== 'new') { render(); stats(); return; }   // script or mail already marked it
-  $('#askq').textContent = `Did you enter “${g.title}”?`;
-  $('#ask').style.display = 'block';
+  const dailyDue = g && g.status === 'entered' && g.daily && !isEnded(g) && !doneToday(g);
+  if(!g || (g.status !== 'new' && !dailyDue)) {        // script or mail already marked it
+    render(); stats();
+    if(g && g.daily && doneToday(g)) round();            // today's round only goes on after a daily entry
+    return;
+  }
+  $('#askq').textContent = dailyDue ? `Done for today with “${g.title}”?` : `Did you enter “${g.title}”?`;
+  showAsk(true);
   $('#askyes').onclick = async () => {
-    $('#ask').style.display = 'none';
-    await api(`giveaways/${g.id}/status`, {method:'POST', body:JSON.stringify({status:'entered'})});
-    toast('Marked as entered'); render(); stats();
+    if(dailyDue) await api(`giveaways/${g.id}/entered-today`, {method:'POST'});
+    else await api(`giveaways/${g.id}/status`, {method:'POST', body:JSON.stringify({status:'entered'})});
+    toast(dailyDue ? 'Done for today' : 'Marked as entered'); render(); stats();
+    if(dailyDue) return round(); else hideAsk();
   };
-  $('#askno').onclick = () => { $('#ask').style.display = 'none'; };
+  $('#askno').onclick = hideAsk;
+}
+function doneToday(g){ return g.last_entry_at && new Date(g.last_entry_at*1000).toDateString() === new Date().toDateString(); }
+function showAsk(question){
+  $('#askyes').parentElement.hidden = !question; $('#asknext').hidden = question;
+  $('#ask').style.display = 'block';
+}
+function hideAsk(){ $('#ask').style.display = 'none'; }
+// Today's round: after a daily giveaway or advent door, offer the next one that's due today.
+async function round(){
+  const due = (await api('daily')) || [];
+  if(!due.length){ return hideAsk(); }
+  const next = due[0];
+  $('#askq').textContent = `Next today (${due.length} left): “${next.title}”`;
+  const link = $('#asknextlink');
+  link.href = openHref(next);
+  link.onclick = () => { remember(next.id, next.title); hideAsk(); };
+  $('#askstop').onclick = hideAsk;
+  showAsk(false);
 }
 document.addEventListener('visibilitychange', askIfEntered);
 window.addEventListener('focus', askIfEntered);
@@ -555,6 +591,8 @@ $('#nav').onclick = e => {
   tab = b.dataset.t; render();
 };
 $('#main').addEventListener('click', async e => {
+  const so = e.target.closest('[data-sort]');
+  if(so){ SORT = so.dataset.sort; try { localStorage.setItem('ca-sort', SORT); } catch {} return render(); }
   const o = e.target.closest('[data-open]');
   if(o){ remember(+o.dataset.open, o.dataset.title); return; }
   const c = e.target.closest('[data-copy]');

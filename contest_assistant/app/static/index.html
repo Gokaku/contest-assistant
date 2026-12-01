@@ -171,6 +171,7 @@
     padding:14px 16px;display:none;z-index:10}
   #ask p{margin:0 0 10px;font-weight:600}
   #ask .row{margin:0}
+  #ask [hidden]{display:none}
   .field{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
   .field label{font-size:13px;color:var(--mut);width:100%}
   .field input{flex:1 1 180px;min-height:44px;background:var(--card-2);border:0;color:var(--text);border-radius:999px;padding:10px 16px;font:15px var(--font)}
@@ -239,7 +240,9 @@
 <div id="toast" role="status"></div>
 <div id="sheetwrap" role="dialog" aria-modal="true" aria-label="Request data deletion"><div id="sheet"></div></div>
 <div id="ask" role="dialog" aria-live="polite"><p id="askq"></p>
-  <div class="row"><button class="pb main" id="askyes">Yes, entered</button><button class="pb" id="askno">Not yet</button></div></div>
+  <div class="row"><button class="pb main" id="askyes">Yes, entered</button><button class="pb" id="askno">Not yet</button></div>
+  <div class="row" id="asknext" hidden><a class="pb main" id="asknextlink" target="_blank" rel="noopener noreferrer">Open next</a>
+    <button class="pb" id="askstop">Stop for today</button></div></div>
 
 <script src="app.js"></script>
 

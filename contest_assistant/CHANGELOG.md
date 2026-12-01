@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.0
+
+- **Sorted by recommendation:** the New list puts good, big prizes with real chances first. The score weighs the prize type and stated value, your interests, the number of winners, daily chances, the legit score, how much effort entering takes, established retailers and giveaways ending within three days. The top three show “★ Top pick”, every ticket shows why. Switch to *Ending soon*, *Highest value* or *Newest* at the top of the list; your choice is remembered. Push notifications for new finds list the best ones first.
+
+- **Advent calendars:** recognised as daily giveaways with a new door every day. Publisher calendars that load their doors in the browser (t-online, HÖRZU, netzwelt, essen & trinken and others) now reach the New list when the organizer has an imprint and privacy policy, uses HTTPS and shows no red flags. Calendars without a closing date are assumed to end on 24 December.
+- **“Adventskalender gewinnen” is no longer a daily giveaway:** a calendar as the prize is a one-off entry, so it no longer creates daily reminders. Tickets on the New list are checked again with the new rules.
+- **Seasonal sources:** Adventskalender-Gewinnspiele.de and Gewinnspielbob's advent feed, searched in November and December only. The ALTERNATE advent page is seasonal now too.
+- **Today's round:** after you open a daily giveaway or an advent door and come back, the add-on asks “Done for today?” and offers the next one that's due. “Done for today” counts once per day.
+- **Country check:** giveaways only open to residents of another country go to Filtered out.
+- **Bug review fixes:** advent calendars as a prize (“24 Tage voller Spaß”, “hinter jedem Türchen eine Überraschung”) are no longer daily giveaways. The assumed 24 December end date no longer raises the legit score and never replaces a stated date. Country check only reads sentences about who may enter (not privacy texts), handles “… Mitarbeiter sind ausgeschlossen” in the same sentence, no longer treats other countries with five-digit postal codes as Germany, and re-sorts tickets when you change your country. A daily mark you set yourself survives re-checks.
+- **Legitimacy check of the found calendars:** “Mitmachen kann jeder … mit Wohnsitz in Deutschland” counts as an eligibility rule, a newsletter subscription that comes with entering (“Abonnement des E-Mail-Newsletters”) and sign-ups like “Registrier dich per E-Mail” show as entry effort, and organizer sites in another country (e.g. a .ch calendar) are marked “check whether you may enter” and ranked lower.
+- **Second review:** advent detection reads sentence by sentence – common calendar wording (“Täglich ein neues Türchen öffnen und gewinnen”, “24 Türchen, 24 Gewinne”) counts, a calendar as the prize doesn’t. Last year’s calendar pages (“Adventskalender 2025”) aren’t shown as running. Calendars confirmed without readable rules or a form are listed, but the auto-fill script doesn’t fill them on its own. “Mark as daily” and “Not a daily giveaway” are kept for good. Entered tickets wrongly marked daily by 1.6.x are corrected on their next check. The assumed 24 December never ends a giveaway whose stored closing date is later. Country check understands “bzw.”, “z. B.” and codes like AT/CH, and also applies to countries other than DE/AT/CH/LI/LU. Fewer real offers are mistaken for ads.
+- **Security review (whole add-on):** multicast and reserved addresses are blocked like home-network addresses; the start script changes ownership of links in `/data` itself, never their targets.
+- **Directory pages are never entry pages:** the new advent directory is treated like the other directories, so auto-fill never fills a form on its own pages.
+- **Cleaner directory results:** paid placements and lead-generation networks are skipped, affiliate links go straight to the organizer, and directory pages whose heading sits in a small intro box are read completely.
+
 ## 1.6.8
 
 - Prioritize tangible prizes such as appliances, bikes, tools and outdoor gear alongside hardware. Set preferences for specific prize types and see the organizer's stated value when it can be identified.

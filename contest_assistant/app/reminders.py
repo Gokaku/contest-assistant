@@ -2,6 +2,7 @@
 from datetime import datetime
 
 import notify
+import prizes
 import store
 
 
@@ -14,7 +15,12 @@ def _titles(rows, n=3):
 def new_found(cfg, count):
     if not count or not cfg.get("notify_new_giveaways", True):
         return
-    rows = store.q("SELECT title FROM giveaways WHERE status='new' AND duplicate_of IS NULL ORDER BY found_at DESC LIMIT ?", (count,))
+    rows = store.q("SELECT * FROM giveaways WHERE status='new' AND duplicate_of IS NULL ORDER BY found_at DESC LIMIT ?", (count,))
+    # the best ones first: the notification only shows three titles
+    likes = store.get_setting("interests", []) or []
+    dislikes = store.get_setting("dislikes", []) or []
+    learned = store.learned_preferences()
+    rows.sort(key=lambda g: -prizes.recommendation(g, likes, dislikes, learned)[0])
     notify.send(f"🎁 {count} new giveaway{'s' if count != 1 else ''}", _titles(rows), tag="new")
 
 

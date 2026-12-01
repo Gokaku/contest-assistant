@@ -13,7 +13,9 @@ The detection is tuned for German giveaways and mails and also understands Engli
 - **Auto-fill script (Tampermonkey):** fills the form as soon as you open a giveaway from the add-on and marks it as entered when you submit. You only solve the captcha, tick the boxes and tap submit. It only fills legit giveaways on their own website over HTTPS and never touches hidden fields. Address, phone and birth date only after you tap.
 - **Entries from mails:** thank-you and confirmation mails mark the giveaway as entered automatically.
 - **Fill in bookmark:** types your name, address, email and birth date into the form with one tap. It never submits anything. In the Home Assistant app, where bookmarks don't work, **My details** lets you copy each field with one tap.
-- **Daily giveaways and Advent calendars:** recognised automatically and listed under *Enter again today* until they end.
+- **Daily giveaways and advent calendars:** recognised automatically and listed under *Enter again today* until they end. A calendar as the prize counts as a one-off giveaway. After each entry the add-on offers the next one that's due (*today's round*). In November and December it also searches dedicated advent calendar sources.
+- **Sorted by recommendation:** good, big prizes with real chances first, with “★ Top pick” and the reasons on each ticket. Also sortable by end date, value or newest.
+- **Country check:** giveaways only open to residents of another country are filtered out, based on `country` in your details.
 - **Tracks your entries:** *New*, *Entered*, *Won*, *Expired* and *Filtered out*, with the date you entered and the result.
 - **Watches your inbox (IMAP, read-only):** recognises win mails, rejections, confirmation mails (double opt-in) and **fake win mails** (fees, gift cards, bank details, time pressure, short links). Mails are matched to your entries by sender domain, and the result is set on the ticket.
 - **Interests:** choose general categories or specific prize types. Repeated ignore reasons lower similar results in the New list. Setup shows recent results per source and lets you clear learned ranking.
@@ -73,6 +75,8 @@ Füge die Feed-URL unter **Setup → Giveaway sources → Feed link** ein. Super
 | Eingebauter Gewinnspiel-Feed | [Supergewinne](https://www.supergewinne.de/rss/neue-gewinnspiele.php) |
 | Eingebauter Community-Feed | [mydealz Gewinnspiele](https://www.mydealz.de/rss/gruppe/gewinnspiele) |
 | Eingebauter Händlerblog | [Caseking Blog](https://www.caseking.de/blog/feed/) |
+| Eingebaut, nur Nov./Dez. | [Adventskalender-Gewinnspiele.de](https://www.adventskalender-gewinnspiele.de/) (Verzeichnisseite) |
+| Eingebaut, nur Nov./Dez. | [Gewinnspielbob · Adventskalender](https://gewinnspielbob.de/?s=Adventskalender&feed=rss2) |
 
 Für Startquellen mit Sachpreisen bieten sich E-Bike, Saugroboter, Werkzeug und Camping an. In **Setup** siehst du nach den Suchläufen, wie viele passende, einzigartige Treffer jede Quelle in den letzten 30 Tagen geliefert hat. Der breite Feed kann viele derselben Aktionen enthalten.
 

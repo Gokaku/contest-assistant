@@ -13,6 +13,10 @@ RISKY_DOMAIN = "Suspicious .gratis domain"
 NOT_CONFIRMED = "Could not verify an active giveaway and its entry requirements"
 INSTAGRAM_UNVERIFIED = "Instagram giveaway could not be verified"
 INSTAGRAM = "Enter manually on Instagram"
+NOT_ELIGIBLE = "Not open to residents of your country"
+FOREIGN_SITE = "Organizer site abroad – check whether you may enter"
+SITE_COUNTRIES = {"de": "de", "at": "at", "ch": "ch", "li": "li", "lu": "lu"}
+NO_AUTOFILL = "No rules found on the page – auto-fill stays off, check the rules yourself"
 
 PURCHASE_RE = re.compile(
     r"\b(kaufzwang|kaufpflicht|purchase required|proof of purchase)\b"
@@ -86,11 +90,13 @@ ENTRY_STEPS = re.compile(
 SOCIAL_STEPS = re.compile(r"kommentier|\bkommentar|\bcomment|\blike\b|\bliken\b|\bfolge\b|\bfolgen\b|\bfollow\b|markiere", re.I)
 ENTRY_ACTIONS = {
     "account": ("Account or sign-in required", re.compile(
-        r"registrier(?:e|en) (?:dich|sie sich)|konto (?:erstellen|anlegen)|(?:logg(?:e|en)|meld(?:e|en)) "
-        r"(?:dich|sie sich) (?:ein|an)|sign in to enter|create an account to enter", re.I)),
+        r"registrier(?:e|en)? (?:dich|sie sich)|konto (?:erstellen|anlegen)|(?:logg(?:e|en)|meld(?:e|en)) "
+        r"(?:dich|sie sich) (?:[\w-]+ ){0,5}?(?:ein|an)\b|mit (?:deiner |ihrer )?e-mail-adresse (?:\w+ ){0,2}?registrier"
+        r"|sign in to enter|create an account to enter", re.I)),
     "newsletter": ("Newsletter sign-up required", re.compile(
         r"newsletter\s+(?:abonnieren|anmelden)|(?:abonniere|subscribe to).{0,35}newsletter|newsletter[- ]anmeldung "
-        r"(?:ist )?erforderlich", re.I)),
+        r"(?:ist )?erforderlich|teilnahme (?:[\w,.-]+\s+){0,10}?(?:abonnement|bezug) des (?:e-mail-)?newsletters"
+        r"|mit der teilnahme .{0,80}(?:marketing-e-mails|newsletter)", re.I)),
     "quiz": ("Question or quiz", re.compile(
         r"beantworte.{0,30}(?:frage|quiz)|gewinnspielfrage|answer the question", re.I)),
 }
@@ -113,6 +119,68 @@ def established(url):
 
 def risky_domain(host):
     return (host or "").lower().rstrip(".").endswith(".gratis")
+
+
+# --- who may enter: "Teilnahmeberechtigt sind Personen mit Wohnsitz in Deutschland" -------------
+COUNTRIES = {
+    "de": re.compile(r"deutschland|germany|bundesrepublik", re.I),
+    "at": re.compile(r"österreich|oesterreich|austria", re.I),
+    "ch": re.compile(r"schweiz|switzerland", re.I),
+    "li": re.compile(r"liechtenstein", re.I),
+    "lu": re.compile(r"luxemburg|luxembourg", re.I),
+}
+COUNTRY_CODES = {"de": "de", "d": "de", "deu": "de", "at": "at", "a": "at", "aut": "at", "ch": "ch", "che": "ch",
+                 "li": "li", "lie": "li", "lu": "lu", "lux": "lu"}
+_RESIDENCE = (r"(?:hauptwohnsitz|wohnsitz|gewöhnliche[mn]?\s+aufenthalt|ständige[mn]?\s+aufenthalt|wohnhaft|"
+              r"residents?\s+of|resident\s+in|legal\s+residents?|living\s+in)")
+# Only sentences about who may enter count – "Wir speichern Name und Wohnsitz in Deutschland" (privacy text) doesn't.
+ELIGIBILITY = re.compile(
+    r"\b(?P<lead>teilnahmeberechtigt|(?:teilnehmen|mitmachen|mitspielen)\s+(?:dürfen|können|darf|kann)"
+    r"|teilnahme\s+(?:ist\s+)?(?:nur|ausschließlich)"
+    r"|berechtigt\s+sind|open\s+to|eligible|entrants\s+must)\b(?P<between>[^.;:!?]{0,120}?)\b" + _RESIDENCE +
+    r"\b(?P<rest>[^.;:!?]{0,160})", re.I)
+OPEN_WIDE = re.compile(r"\beu\b|europäischen union|european union|\bewr\b|\beuropa\b|\beurope\b|weltweit|worldwide", re.I)
+# "… sind ausgeschlossen", "außerhalb …", "ausgenommen …": what follows names who may NOT enter
+EXCLUSION = re.compile(r"ausgeschlossen|ausgenommen|nicht\s+(?:teilnahme|berechtigt|zugelassen)|außerhalb|ausserhalb|"
+                       r"excluded|except|not\s+eligible|outside", re.I)
+DACH = re.compile(r"\bdach\b|d-a-ch", re.I)
+CODES = re.compile(r"\b(DE|AT|CH|LI|LU)\b")         # upper case only: "de" or "at" can be ordinary words
+# periods inside a sentence: "bzw. Österreich", "z. B.", "inkl." – otherwise the country list is cut off
+ABBREVIATION = re.compile(r"\b(?:bzw|inkl|ggf|evtl|bspw|usw|vgl|ca|sog|u|z\.\s?b|d\.\s?h|u\.\s?a)\.", re.I)
+OTHER = "other"     # a country set in your details that the rules check doesn't know
+
+
+def eligible_countries(texts):
+    """Countries named as the place of residence entrants need, or None if the rules don't restrict it."""
+    found = set()
+    for text in texts:
+        text = ABBREVIATION.sub(lambda m: m.group(0).replace(".", ""), text or "")
+        for m in ELIGIBILITY.finditer(text):
+            if EXCLUSION.search(m["between"]):
+                continue
+            rest = m["rest"]
+            if cut := EXCLUSION.search(rest):
+                rest = rest[:cut.start()]
+            if OPEN_WIDE.search(rest):
+                return None
+            if DACH.search(rest):
+                found |= {"de", "at", "ch"}
+            found |= {code for code, rx in COUNTRIES.items() if rx.search(rest)}
+            found |= {code.lower() for code in CODES.findall(rest)}
+    return found or None
+
+
+def home_country(cfg):
+    """The country from your profile ("other" for one the rules check doesn't name, so any restriction to
+    DE/AT/CH/LI/LU excludes you). Only with no country set does a five-digit postal code mean Germany
+    (France, Italy and others use five digits too)."""
+    value = str(cfg.get("country") or "").strip()
+    if value:
+        code = COUNTRY_CODES.get(value.lower().strip("."))
+        return code or next((c for c, rx in COUNTRIES.items() if rx.search(value)), OTHER)
+    if re.fullmatch(r"\d{5}", str(cfg.get("postal_code") or "").strip()):
+        return "de"
+    return None
 
 
 def form_requirements(content):

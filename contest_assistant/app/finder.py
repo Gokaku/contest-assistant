@@ -65,10 +65,62 @@ DAILY_RE = re.compile(
     r"täglich\s+(teilnehmen|mitmachen|eine\s+(neue\s+)?chance|neu|gewinnen)"
     r"|jeden\s+tag\s+(teilnehmen|mitmachen|neu|erneut|eine\s+(neue\s+)?chance|gewinnen)"
     r"|einmal\s{1,3}(pro|am|je)\s{1,3}tag|\b(?:1|ein)\s{0,3}x?\s{1,3}(?:pro|am|je)\s{1,3}tag"
-    r"|adventskalender|türchen"
     r"|daily\s+entr(y|ies)|enter\s+(once\s+)?(every\s+day|daily)|once\s+per\s+day",
     re.I,
 )
+# Advent calendar campaigns open a new door with a new draw every day. "Adventskalender gewinnen" on its own
+# is a one-off giveaway with a calendar as the prize, so a calendar mention alone isn't a daily giveaway.
+ADVENT_MENTION = re.compile(r"adventskalender|advent\s+calendar|türchen", re.I)
+# A daily draw, tied closely to winning: "täglich gewinnen", "jeden Tag die Chance", "Tagespreis",
+# "hinter jedem Türchen wartet ein Gewinn", "24 Chancen", "täglich wird ein Gewinner ausgelost".
+ADVENT_DAILY = re.compile(
+    r"\btäglich\w*\W+(?:\w+\W+){0,6}?(?:gewinnen|gewinnt|gewinnchance|mitmach|teilnehm|mitspiel|ausgelost|verlost)\b"
+    r"|\btäglich\w*\W+(?:\w+\W+){0,5}?(?:gewinne|preise|verlosung)\b"
+    r"|\bjede[nm]\s+tag\W+(?:\w+\W+){0,4}?(?:gewinn|chance|mitmach|teilnehm|mitspiel|verlos)"
+    r"|\btag\s+für\s+tag\W+(?:\w+\W+){0,3}?(?:gewinn|chance)"
+    r"|\b(?:gewinn|verlos)\w*\W+(?:wir\W+|sie\W+|du\W+|ihr\W+)?täglich\b"
+    r"|\btägliche[nsmr]?\s+(?:gewinnspiel|verlosung|gewinn|preis|chance)"
+    r"|\btages(?:preis|gewinn)"
+    r"|\bhinter\s+(?:jedem|dem\s+heutigen)\s+türchen\W+(?:\w+\W+){0,3}?(?:gewinn|preis|verlos|chance)"
+    r"|\b(?:gewinn|preis)\w*\s+hinter\s+(?:jedem|dem\s+heutigen)\s+türchen"
+    r"|\b24\s+(?:gewinn)?chancen\b|\b24\s+chances\b|\b24\s+türchen\W+24\s+(?:gewinne|preise)\b"
+    r"|\b(?:win|prizes?)\s+every\s+day\b|\bdaily\s+(?:prizes?|draws?|chances?)\b",
+    re.I,
+)
+# A door opened every day, plus a draw word in the same sentence: "Täglich ein neues Türchen öffnen und gewinnen",
+# "Adventskalender-Gewinnspiel: Jeden Tag ein neues Türchen".
+ADVENT_DOOR = re.compile(r"\b(?:täglich|jeden\s+tag|tag\s+für\s+tag)\W+(?:\w+\W+){0,3}?türchen"
+                         r"|\bjedes\s+türchen|\btürchen\s+(?:des\s+tages|\d{1,2})\b", re.I)
+ADVENT_DRAW = re.compile(r"gewinn|verlos|preis|chance|ausgelost", re.I)
+# The calendar is the prize: "Wir verlosen 3 LEGO Adventskalender", "Adventskalender gewinnen", "Gewinne einen
+# Beauty-Adventskalender mit 24 Türchen". A sentence like that says nothing about a daily draw.
+PRIZE_CALENDAR = re.compile(r"\b(?:gewinne|gewinnen|gewinnt|verlos\w*)\W+(?:\w+\W+){0,4}?[\w-]*adventskalender\b"
+                            r"|adventskalender\w*\W+(?:\w+\W+){0,2}?(?:zu\s+)?gewinnen\b", re.I)
+SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+|\s[–|]\s")
+ADVENT_ASSUMED_END = "Advent calendar – end date assumed (24 December)"
+ADVENT_GOOD = "Advent calendar – a new door every day"
+
+
+def is_advent(text):
+    """An advent calendar campaign: a calendar or door mention plus a daily draw."""
+    text = text or ""
+    if not ADVENT_MENTION.search(text):
+        return False
+    for sentence in SENTENCE.split(text):
+        if PRIZE_CALENDAR.search(sentence):
+            continue
+        if ADVENT_DAILY.search(sentence) or (ADVENT_DOOR.search(sentence) and ADVENT_DRAW.search(sentence)):
+            return True
+    return False
+
+
+YEAR = re.compile(r"\b20\d\d\b")
+
+
+def _past_season(heading, today):
+    """'Adventskalender 2025' in the title or description in 2026: last year's page that's still online."""
+    years = {int(y) for y in YEAR.findall(heading or "")}
+    return bool(years) and max(years) < today.year
 DATE_RANGE = re.compile(r"\bvom\s+(?P<start>\d{1,2}\.\s*\d{1,2}\.\s*(?:\d{4})?)\s+bis\s+(?:zum\s+)?"
                         r"(?P<end>\d{1,2}\.\s*\d{1,2}\.\s*\d{4})", re.I)
 
@@ -157,7 +209,8 @@ CTA_RE = re.compile(
 )
 # Sites that only list giveaways from others (or make you register with them). If the add-on doesn't get from
 # there to the organizer's own page, you can't enter – those entries go to "Filtered out".
-DIRECTORIES = {"mitspiel.com", "supergewinne.de", "gewinnspielverzeichnis.de", "mydealz.de", "gewinnspielbob.de"}
+DIRECTORIES = {"mitspiel.com", "supergewinne.de", "gewinnspielverzeichnis.de", "mydealz.de", "gewinnspielbob.de",
+               "adventskalender-gewinnspiele.de", "gewinnspiele-markt.de"}
 DIRECTORY_FLAG = "Directory site – you can't enter here (no link to the organizer found)"
 SOCIAL = {"facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "youtube.com", "google.com",
           "whatsapp.com", "pinterest.com", "linkedin.com", "t.me", "apple.com"}
@@ -172,9 +225,9 @@ RULES_TEXT = re.compile(r"teilnahmeberechtigt|teilnahme\s+(?:ab|ist|erfolgt|nur|
                         r"teilnahmeschluss|teilnahmegebühr|im gewinnfall|"
                         r"eligibility|entrants must|entry period|no purchase necessary", re.I)
 ENTRY_REQUIREMENTS = {rules.PURCHASE, rules.ADDRESS, rules.PHONE}
-HARD_FLAGS = {DIRECTORY_FLAG, *ENTRY_REQUIREMENTS, rules.RISKY_DOMAIN,
+HARD_FLAGS = {DIRECTORY_FLAG, *ENTRY_REQUIREMENTS, rules.RISKY_DOMAIN, rules.NOT_ELIGIBLE,
               rules.INSTAGRAM_UNVERIFIED, *(label for _, label, pts in RED_FLAGS if pts >= 25)}
-DISCOVERY_VERSION = 3
+DISCOVERY_VERSION = 4
 
 
 def instagram_post(url):
@@ -186,13 +239,24 @@ def instagram_post(url):
     return f"https://www.instagram.com/{'reel' if kind == 'reels' else kind}/{m[1]}/"
 
 
+# Affiliate trackers that name the target in the query. Going straight to the organizer skips the tracker.
+AFFILIATE_TARGETS = {"awin1.com": ("ued",), "pvn.mediamarkt.de": ("url",), "clk.tradedoubler.com": ("url",),
+                     "partners.webmasterplan.com": ("diurl",), "click.linksynergy.com": ("murl",)}
+
+
 def unwrap(link):
-    """Resolve Google Alerts links (google.com/url?url=...) to the real target."""
+    """Resolve Google Alerts links (google.com/url?url=...) and affiliate trackers to the real target."""
     p = urlparse(link)
     if p.hostname and "google." in p.hostname and p.path == "/url":
         target = parse_qs(p.query).get("url") or parse_qs(p.query).get("q")
         if target:
             return target[0]
+    host = (p.hostname or "").lower()
+    names = AFFILIATE_TARGETS.get(host) or AFFILIATE_TARGETS.get(base_domain(host) or "")
+    for name in names or ():
+        target = (parse_qs(p.query).get(name) or [""])[0]
+        if target.startswith(("https://", "http://")):
+            return target
     return link
 
 
@@ -266,7 +330,8 @@ def _result(url):
     return {"score": 20, "flags": [], "good": [], "ends": None, "title": None, "active": "unknown", "daily": False,
             "category": None, "prizes": None, "answer": None, "domain": urlparse(url).hostname, "url_final": url,
             "via": None, "organizer_url": None, "confirmed": False, "entry_evidence": {}, "entry_effort": None,
-            "prize_kind": None, "prize_mention": None, "advertised_value": None, "campaign_aliases": []}
+            "prize_kind": None, "prize_mention": None, "advertised_value": None, "campaign_aliases": [],
+            "advent": False, "countries": None, "assumed_end": None, "ends_assumed": False, "ended_by": None}
 
 
 def _page_content(soup):
@@ -324,17 +389,28 @@ def _linked_terms(content, url):
     return texts, has_link
 
 
-def _describe(res, text, terms):
+def _describe(res, text, terms, summary=""):
     res["ends"] = parse_end(text) or next((end for t in terms if (end := parse_end(t))), None)
-    res["daily"] = bool(DAILY_RE.search(text))
+    res["advent"] = is_advent(f"{res['title'] or ''} {summary} {text[:20_000]}")
+    res["daily"] = bool(DAILY_RE.search(text)) or res["advent"]
+    today = date.today()
+    res["assumed_end"] = None
+    stale = res["advent"] and not res["ends"] and _past_season(f"{res['title'] or ''} {summary}", today)
+    if res["advent"] and not res["ends"] and today.month in (11, 12) and not stale:
+        # Advent calendars without a stated closing date stop after the 24th door. Kept apart from a stated
+        # date: it doesn't count for the legit score or the checks that need a real closing date.
+        res["assumed_end"] = date(today.year, 12, 24).isoformat()
     res["prize_kind"], res["prize_mention"], res["advertised_value"] = prizes.describe(res["title"], text)
     res["category"] = detect_category(res["prize_mention"] or res["title"], text)
     if prizes.VOUCHER.search(res["prize_mention"] or res["title"] or ""):
         res["category"] = "vouchers"
     res["prizes"] = prize_count(text)
     res["answer"] = answer_hint(text[:20_000])
-    if ENDED_RE.search(text) or (res["ends"] and res["ends"] < date.today().isoformat()):
-        res["active"] = "ended"
+    res["ended_by"] = None
+    if ENDED_RE.search(text) or stale:
+        res["active"], res["ended_by"] = "ended", "page"
+    elif (res["ends"] or res["assumed_end"] or "9999") < today.isoformat():
+        res["active"], res["ended_by"] = "ended", "date" if res["ends"] else "assumed"
     else:
         window = next((match for copy in (text, *terms) if (match := DATE_RANGE.search(copy))), None)
         starts = parse_end("Teilnahmeschluss " + window["start"]) if window and re.search(r"\d{4}$", window["start"]) else None
@@ -418,10 +494,10 @@ def _instagram(url, organizer=None):
     return res
 
 
-def _inspect_page(res, content, legal_links):
+def _inspect_page(res, content, legal_links, summary=""):
     url = res["url_final"]
     text = content.get_text(" ", strip=True)[:200_000]
-    campaign = bool(rules.CONTEST.search(" ".join((res["title"] or "", text[:10_000]))))
+    campaign = bool(rules.CONTEST.search(" ".join((res["title"] or "", summary, text[:10_000]))))
     has_form, purchase, address, phone, form_fields = rules.form_requirements(content)
     term_documents, has_linked_terms = _linked_terms(content, url) if campaign else ([], False)
     terms = [copy for _, copy in term_documents]
@@ -429,7 +505,9 @@ def _inspect_page(res, content, legal_links):
         res["entry_evidence"], res["entry_effort"] = rules.entry_evidence(
             [(url, text[:50_000]), *term_documents], has_form, form_fields,
         )
-    _describe(res, text, terms)
+    _describe(res, text, terms, summary)
+    countries = rules.eligible_countries([*terms, text[:50_000]])
+    res["countries"] = sorted(countries) if countries else None
     links = " ".join(f"{a.get_text(' ', strip=True)} {a['href']}"
                      for a in content.find_all("a", href=True, limit=2000)).lower()[:200_000]
     contest_copy = " ".join([text, *terms])
@@ -460,13 +538,25 @@ def _inspect_page(res, content, legal_links):
     terms_readable = not has_linked_terms or bool(terms)
     if not terms_readable:
         res["flags"].append(rules.NOT_CONFIRMED)
+    # Advent calendars load each day's door and its form in the browser, so the static page rarely has a form.
+    # They count when the organizer names itself and its privacy policy, has no red flags at all and the
+    # calendar is still running.
+    advent_calendar = (res["advent"] and url.startswith("https://") and res["active"] == "running" and
+                       bool(res["ends"] or res["assumed_end"]) and {"Imprint", "Privacy policy"} <= set(res["good"]) and
+                       not _red_flags(contest_copy))
     res["confirmed"] = campaign and terms_readable and res["active"] != "unknown" and (
         (has_form and {"Imprint", "Terms and conditions"} <= set(res["good"])) or
-        (official and bool(rules.ENTRY_STEPS.search(text)) and bool(res["ends"]))
+        (official and bool(rules.ENTRY_STEPS.search(text)) and bool(res["ends"])) or
+        advent_calendar
     )
     if base_domain(res["domain"]) in DIRECTORIES:
         res["flags"].append(DIRECTORY_FLAG)
         res["confirmed"] = False
+    if res["confirmed"] and res["advent"]:
+        res["good"].append(ADVENT_GOOD)
+        if "Terms and conditions" not in res["good"] and not has_form:
+            # confirmed without rules or a form we could check: shown, but the script doesn't fill it on its own
+            res["flags"].append(rules.NO_AUTOFILL)
     res["score"] = max(0, min(100, score))
     social_entry = official and campaign and terms_readable and res["active"] == "running" and bool(res["ends"]) and bool(
         re.search(r"instagram.{0,140}" + "(?:" + rules.SOCIAL_STEPS.pattern + ")", text, re.I) or
@@ -541,9 +631,11 @@ def _analyze(url, suggested, follow, seen, organizer=None):
     # Keep legal links and their labels from the footer while excluding shop chrome from participation checks.
     legal_links = " ".join(f"{a.get_text(' ', strip=True)} {a['href']}"
                            for a in soup.find_all("a", href=True, limit=2000)).lower()[:200_000]
+    summary = " ".join(m.get("content", "")[:500] for m in soup.find_all(
+        "meta", attrs={"name": "description"}, limit=2) + soup.find_all("meta", property="og:description", limit=2))
     content = _page_content(soup)
     res["flags"].clear()
-    has_form, social_entry = _inspect_page(res, content, legal_links)
+    has_form, social_entry = _inspect_page(res, content, legal_links, summary)
 
     restricted_entry = None
     if has_form and social_entry:
@@ -567,6 +659,8 @@ def _analyze(url, suggested, follow, seen, organizer=None):
                 rules.combine_evidence(inner["entry_evidence"], res["entry_evidence"])
                 if inner["entry_effort"] in (None, "form") and res["entry_effort"]:
                     inner["entry_effort"] = res["entry_effort"]
+                if not inner["countries"] and res["countries"]:
+                    inner["countries"] = res["countries"]
                 if not inner["prize_kind"] and not inner["prize_mention"]:
                     for field in ("prize_kind", "prize_mention", "advertised_value", "category"):
                         inner[field] = res[field] or inner[field]
@@ -602,6 +696,11 @@ def analyze(url, follow=True, suggested=()):
         res["score"] = min(res["score"], 45)
     if set(res["flags"]) & HARD_FLAGS:
         res["score"] = min(res["score"], 20)
+    res["ends_assumed"] = bool(not res["ends"] and res.get("assumed_end"))
+    if res["ends_assumed"]:
+        res["ends"] = res["assumed_end"]
+        if ADVENT_ASSUMED_END not in res["good"]:
+            res["good"].append(ADVENT_ASSUMED_END)
     findings = set(res["flags"] + res["good"])
     for key in rules.CHECKS:
         if rules.CHECK_LABELS[key][0] in findings and res["entry_evidence"].get(key, {}).get("state") != "required":
@@ -623,6 +722,13 @@ def _classification(analysis, title, cfg, manual):
     dislikes = store.get_setting("dislikes", []) or []
     disliked = prizes.preference(category, kind, likes, dislikes) < 0
     flags = list(analysis["flags"])
+    home = rules.home_country(cfg)
+    if home and analysis.get("countries") and home not in analysis["countries"] and rules.NOT_ELIGIBLE not in flags:
+        flags.append(rules.NOT_ELIGIBLE)
+    site = rules.SITE_COUNTRIES.get((analysis.get("domain") or "").rstrip(".").rsplit(".", 1)[-1].lower())
+    if home and site and site != home and not analysis.get("countries") and rules.FOREIGN_SITE not in flags:
+        # e.g. a .ch calendar with prizes in CHF: often only for residents there, but the rules didn't say
+        flags.append(rules.FOREIGN_SITE)
     if blocked:
         flags.append("Blocked word: " + ", ".join(blocked))
     if disliked:
@@ -675,7 +781,32 @@ def _better_entry(row, analysis, status):
             analysis["entry_effort"] == "form" and rules.established(analysis["url_final"]))
 
 
+# Tickets from before 1.7.0 got "daily" from a calendar mention alone, so it's set again once; after that a daily
+# mark is kept. A mark you set yourself ("Mark as daily" / "Not a daily giveaway") always wins.
+DAILY_SQL = "COALESCE(daily_manual, CASE WHEN discovery_version < 4 THEN ? ELSE MAX(daily, ?) END)"
+
+
+def _respect_stored_end(row, a):
+    """An assumed 24 December never ends a giveaway whose stored closing date is still ahead."""
+    if (a.get("active") == "ended" and a.get("ended_by") == "assumed" and row["ends"] and
+            row["ends"] >= date.today().isoformat()):
+        a["active"] = "running"
+    return a
+
+
+def _merged_end(row, a, final):
+    """A stated closing date wins; an assumed one (advent calendars) never replaces a stored date."""
+    if a["ends"] and not a.get("ends_assumed"):
+        return a["ends"]
+    return (row["ends"] if final == row["url_final"] and row["ends"] else None) or a["ends"]
+
+
+def _countries_json(a):
+    return json.dumps(a["countries"]) if a.get("countries") else None
+
+
 def _replace_analysis(row, a, cfg, extra_keys=()):
+    _respect_stored_end(row, a)
     title = a["title"] or row["title"]
     status, category, flags = _classification(a, title, cfg, row["source"] == "manual")
     final = a["url_final"]
@@ -697,14 +828,17 @@ def _replace_analysis(row, a, cfg, extra_keys=()):
                 store.move_campaign_links(conn, row["id"], other["id"])
                 store.link_campaign(conn, keys, other["id"])
             return other["id"], False
+        ends = _merged_end(row, a, final)
+        good = [label for label in a["good"] if label != ADVENT_ASSUMED_END or ends == a["assumed_end"]]
         updated = conn.execute(
             "UPDATE giveaways SET url_final=?,domain=?,title=?,ends=?,score=?,flags=?,good=?,status=?,active=?,"
-            "checked_at=?,daily=MAX(daily,?),category=?,prizes=?,answer=COALESCE(?,answer),organizer_url=?,discovery_version=?,"
+            f"checked_at=?,daily={DAILY_SQL},advent=?,countries=?,"
+            "category=?,prizes=?,answer=COALESCE(?,answer),organizer_url=?,discovery_version=?,"
             "prize_kind=?,prize_mention=?,advertised_value=?,entry_evidence=?,entry_effort=? "
             "WHERE id=? AND status=? AND checked_at IS ? AND duplicate_of IS NULL",
-            (final, a["domain"], title, a["ends"] or (row["ends"] if final == row["url_final"] else None),
-             a["score"], flags, json.dumps(a["good"], ensure_ascii=False), status, a["active"], time.time(), int(a["daily"]),
-             category, a["prizes"], a["answer"], a["organizer_url"], DISCOVERY_VERSION,
+            (final, a["domain"], title, ends,
+             a["score"], flags, json.dumps(good, ensure_ascii=False), status, a["active"], time.time(), int(a["daily"]),
+             int(a["daily"]), int(a["advent"]), _countries_json(a), category, a["prizes"], a["answer"], a["organizer_url"], DISCOVERY_VERSION,
              *_discovery_details(a, title), row["id"], row["status"], row["checked_at"]),
         )
         if updated.rowcount:
@@ -747,11 +881,12 @@ def add(url, title=None, source="manual", cfg=None, manual=False, answer=None, s
         else:
             gid = conn.execute(
                 "INSERT INTO giveaways(url,url_final,title,source,domain,ends,score,flags,good,status,found_at,"
-                "active,checked_at,daily,category,prizes,answer,organizer_url,discovery_version,prize_kind,prize_mention,"
-                "advertised_value,entry_evidence,entry_effort) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "active,checked_at,daily,advent,countries,category,prizes,answer,organizer_url,discovery_version,prize_kind,"
+                "prize_mention,advertised_value,entry_evidence,entry_effort) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (url, a["url_final"], title, source, a["domain"], a["ends"], a["score"], flags,
                  json.dumps(a["good"], ensure_ascii=False), status, time.time(), a["active"], time.time(),
-                 int(a["daily"]), category, a["prizes"], answer or a["answer"], a["organizer_url"], version,
+                 int(a["daily"]), int(a["advent"]), _countries_json(a), category, a["prizes"], answer or a["answer"], a["organizer_url"], version,
                  *_discovery_details(a, title)),
             ).lastrowid
             store.link_campaign(conn, keys, gid)
@@ -780,6 +915,44 @@ def refilter_directories():
     return moved
 
 
+def apply_eligibility(cfg):
+    """Re-sort New and Filtered tickets after the country in your details changed (or was set)."""
+    home = rules.home_country(cfg)
+    min_score = int(cfg.get("min_score", 60))
+    changed = 0
+    with store.transaction() as conn:
+        rows = [store._row(r) for r in conn.execute(
+            "SELECT id,status,score,active,flags,countries,domain FROM giveaways WHERE status IN ('new','filtered') "
+            "AND duplicate_of IS NULL")]
+        for g in rows:
+            try:
+                countries = json.loads(g["countries"] or "null") or []
+            except ValueError:
+                countries = []
+            had = rules.NOT_ELIGIBLE in g["flags"]
+            should = bool(home and countries and home not in countries)
+            site = rules.SITE_COUNTRIES.get((g["domain"] or "").rstrip(".").rsplit(".", 1)[-1].lower())
+            abroad = bool(home and site and site != home and not countries)
+            flags = [f for f in g["flags"] if f not in (rules.NOT_ELIGIBLE, rules.FOREIGN_SITE)]
+            flags += ([rules.NOT_ELIGIBLE] if should else []) + ([rules.FOREIGN_SITE] if abroad else [])
+            if had == should:
+                if flags != g["flags"]:
+                    conn.execute("UPDATE giveaways SET flags=? WHERE id=?", (json.dumps(flags, ensure_ascii=False), g["id"]))
+                    changed += 1
+                continue
+            status = g["status"]
+            if should and status == "new":
+                status = "filtered"
+            elif not should and status == "filtered" and (g["score"] or 0) >= min_score and g["active"] != "ended" and not (
+                    set(flags) & (HARD_FLAGS | {rules.NOT_CONFIRMED}) or
+                    any(f.startswith(("Blocked word:", "Not interested:")) for f in flags)):
+                status = "new"
+            conn.execute("UPDATE giveaways SET status=?, flags=? WHERE id=?",
+                         (status, json.dumps(flags, ensure_ascii=False), g["id"]))
+            changed += 1
+    return changed
+
+
 def recheck(limit=40, max_age_h=20, cfg=None):
     """Refresh participation checks on New tickets and check whether entered giveaways have ended."""
     rows = store.q(
@@ -795,17 +968,22 @@ def recheck(limit=40, max_age_h=20, cfg=None):
         except Exception:  # noqa: BLE001
             log.exception("Couldn't re-check giveaway %s", g["id"])
             a = {"active": "unknown", "flags": []}
+        _respect_stored_end(g, a)
         unverified_legacy = (not g["discovery_version"] and g["source"] != "manual" and
                              rules.NOT_CONFIRMED in a["flags"])
         if g["status"] == "new" and (a["active"] != "unknown" or set(a["flags"]) & HARD_FLAGS or unverified_legacy):
             _replace_analysis(g, a, cfg or {})
         elif a["active"] != "unknown":
-            store.x("UPDATE giveaways SET active=?, ends=COALESCE(?, ends), checked_at=?, daily=MAX(daily, ?) "
-                    "WHERE id=? AND status=? AND checked_at IS ?",
-                    (a["active"], a["ends"], time.time(), int(a["daily"]), g["id"], g["status"], g["checked_at"]))
+            store.x("UPDATE giveaways SET active=?, ends=CASE WHEN ? THEN COALESCE(ends, ?) ELSE COALESCE(?, ends) END, "
+                    f"checked_at=?, daily={DAILY_SQL}, advent=CASE WHEN discovery_version < 4 THEN ? ELSE MAX(advent, ?) END, "
+                    "discovery_version=? WHERE id=? AND status=? AND checked_at IS ?",
+                    (a["active"], int(a.get("ends_assumed", False)), a["ends"], a["ends"], time.time(), int(a["daily"]),
+                     int(a["daily"]), int(a.get("advent", False)), int(a.get("advent", False)), DISCOVERY_VERSION,
+                     g["id"], g["status"], g["checked_at"]))
         else:
-            store.x("UPDATE giveaways SET checked_at=?, discovery_version=? WHERE id=? AND status=? AND checked_at IS ?",
-                    (time.time(), DISCOVERY_VERSION, g["id"], g["status"], g["checked_at"]))
+            # page didn't load: try again later, and keep the version so the one-time daily update still happens
+            store.x("UPDATE giveaways SET checked_at=? WHERE id=? AND status=? AND checked_at IS ?",
+                    (time.time(), g["id"], g["status"], g["checked_at"]))
         if a["active"] == "ended":
             ended += 1
         time.sleep(1)
@@ -843,7 +1021,13 @@ BUILTIN_SOURCES = [
     {"key": "alternate", "label": "ALTERNATE Gewinnspiele", "url": "https://www.alternate.de/Angebote?active=lottery",
      "note": "Official retailer giveaway listings"},
     {"key": "alternate_advent", "label": "ALTERNATE Adventskalender", "url": "https://www.alternate.de/Adventskalender",
-     "note": "Seasonal retailer giveaways"},
+     "note": "Seasonal retailer giveaways", "season": (11, 12)},
+    {"key": "advent_directory", "label": "Adventskalender-Gewinnspiele.de",
+     "url": "https://www.adventskalender-gewinnspiele.de/",
+     "note": "Advent calendars from publishers and shops", "season": (11, 12)},
+    {"key": "gewinnspielbob_advent", "label": "Gewinnspielbob Adventskalender",
+     "url": "https://gewinnspielbob.de/?s=Adventskalender&feed=rss2",
+     "note": "Advent calendars and Christmas giveaways", "season": (11, 12)},
     {"key": "mediamarkt", "label": "MediaMarkt Gewinnspiele",
      "url": "https://www.mediamarkt.de/de/content/themen-specials/gewinnspiele-media-markt",
      "note": "Official retailer giveaway listings"},
@@ -869,10 +1053,16 @@ class SourceEntry(NamedTuple):
     suggested: tuple = ()
 
 
-def active_sources(cfg):
+def in_season(source, today=None):
+    """Seasonal sources (advent calendars) are only searched in their months."""
+    season = source.get("season")
+    return not season or (today or date.today()).month in season
+
+
+def active_sources(cfg, today=None):
     off = set(store.get_setting("sources_off", []) or [])
     builtin_on = cfg.get("builtin_sources", True) is not False
-    urls = [s["url"] for s in BUILTIN_SOURCES if builtin_on and s["key"] not in off]
+    urls = [s["url"] for s in BUILTIN_SOURCES if builtin_on and s["key"] not in off and in_season(s, today)]
     return urls + [u for u in (cfg.get("feeds") or []) if u not in urls]
 
 
@@ -892,20 +1082,37 @@ def _entry_block(a):
     return el
 
 
+# Paid placements on directories: lead generation (your data is the product) and shop ads
+AD_LABEL = re.compile(r"\[\s*(?:werbung|anzeige|ad)\s*\]|\(\s*(?:werbung|anzeige)\s*\)|\b(?:werbung|anzeige|sponsored)\s*$", re.I)
+AD_NETWORKS = {"adsplash.de", "amzn.to", "ebay.us"}
+
+
 def listing_links(html, page_url, limit=40):
     """Giveaway links on a directory page without a feed. Returns [(link, title, answer hint)]."""
     soup = BeautifulSoup(html, "html.parser")
+    content = _page_content(soup)
+    out = _listing_links(content, page_url, limit)
+    if len(out) < 3 and content is not soup:
+        # the main heading sits in a small intro box on some directories – use the whole page instead
+        out = _listing_links(soup, page_url, limit)
+    return out
+
+
+def _listing_links(content, page_url, limit):
     out, seen = [], set()
-    for a in _page_content(soup).find_all("a", href=True):
+    for a in content.find_all("a", href=True):
         img = a.find("img")
         txt = a.get_text(" ", strip=True) or a.get("aria-label") or (img.get("alt", "") if img else "")
         try:
-            href = urljoin(page_url, a["href"]).split("#")[0]
+            href = unwrap(urljoin(page_url, a["href"])).split("#")[0]
             if not net.is_http(href):
                 continue
         except ValueError:
             continue
         if not txt or href.rstrip("/") == page_url.rstrip("/") or href in seen:
+            continue
+        if base_domain(urlparse(href).hostname) in AD_NETWORKS:
+            seen.add(href)
             continue
         if not LISTING_LINK.search(txt + " " + urlparse(href).path + "?" + urlparse(href).query):
             continue
@@ -919,6 +1126,8 @@ def listing_links(html, page_url, limit=40):
             head = re.split(r"\s(?:Einsendeschluss|Teilnahmeschluss|Preis:|Lösung)", block)[0].strip()
             title = head[:120] or a.get("title") or txt
         seen.add(href)
+        if AD_LABEL.search(title):
+            continue
         out.append((href, title[:200], answer_hint(block)))
         if len(out) >= limit:
             break
@@ -955,6 +1164,7 @@ def read_source(url):
 
 def run(cfg):
     refilter_directories()
+    apply_eligibility(cfg)
     sources = active_sources(cfg)
     if not sources:
         return {"note": "No sources switched on", **recheck(cfg=cfg)}

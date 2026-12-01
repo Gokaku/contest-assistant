@@ -89,3 +89,71 @@ def priority(category, kind, value=None, effort=None, learned=None):
     penalty = sum(min(24, 8 * n) for key in matching if key[1]
                   and (n := (learned or {}).get(key, 0)) >= 2)
     return base + value_bonus - penalty
+
+
+# --- recommendation: good, big and likely prizes first ------------------------------------------
+EFFORT_POINTS = {"form": 3, None: 0, "quiz": -3, "account": -6, "newsletter": -8, "instagram": -8}
+from entry_rules import FOREIGN_SITE, OFFICIAL as OFFICIAL_LABEL  # noqa: E402
+SORTS = ("recommended", "ending", "value", "newest")
+
+
+def recommendation(g, likes=(), dislikes=(), learned=None, today=None):
+    """A 0–100 score and the reasons for it: prize size and type, your interests, how many winners,
+    daily chances, how legit the page looks, how much effort entering takes and whether it ends soon."""
+    from datetime import date
+
+    kind, category = g.get("prize_kind"), g.get("category")
+    value = g.get("advertised_value") or 0
+    effort = g.get("entry_effort")
+    reasons = []
+    prize = priority(category, kind, value, effort, learned)
+    points = 50 * max(0.0, min(prize, 46)) / 46
+    if value >= 500 or (KINDS.get(kind, (None, None, 0))[2] >= 27 and not VOUCHER.search(g.get("title") or "")):
+        reasons.append("Big prize")
+    pref = preference(category, kind, likes, dislikes)
+    if pref > 0:
+        points += 20
+        reasons.append("Your interest")
+    elif pref < 0:
+        points -= 30
+    winners = g.get("prizes") or 1
+    if winners > 1:
+        points += min(10, 4 * log2(winners))
+        if winners >= 10:
+            reasons.append(f"{winners} winners")
+    if g.get("advent"):
+        points += 6
+        reasons.append("A chance every day")
+    elif g.get("daily"):
+        points += 6
+        reasons.append("Enter every day")
+    points += 15 * max(0, min(40, (g.get("score") or 0) - 60)) / 40
+    points += EFFORT_POINTS.get(effort, 0)
+    if effort == "form":
+        reasons.append("Simple form")
+    if OFFICIAL_LABEL in (g.get("good") or []):
+        points += 5
+        reasons.append("Established retailer")
+    if FOREIGN_SITE in (g.get("flags") or []):
+        points -= 20
+    ends = g.get("ends")
+    if ends:
+        try:
+            left = (date.fromisoformat(ends) - (today or date.today())).days
+        except ValueError:
+            left = None
+        if left is not None and 0 <= left <= 3:
+            points += 5
+            reasons.append("Ends soon")
+    return max(0, min(100, round(points))), reasons
+
+
+def sort_key(sort):
+    """Order for the New list. Ties fall back to the recommendation, then to the oldest ticket first."""
+    if sort == "ending":
+        return lambda g: (g["ends"] or "9999-12-31", -g["recommend"], g["id"])
+    if sort == "value":
+        return lambda g: (-(g["advertised_value"] or 0), -g["recommend"], g["id"])
+    if sort == "newest":
+        return lambda g: (-(g["found_at"] or 0), g["id"])
+    return lambda g: (-g["recommend"], g["ends"] or "9999-12-31", g["id"])

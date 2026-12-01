@@ -44,7 +44,7 @@ def _public_ips(host, port):
             ip = ip.ipv4_mapped
         if ip.version == 6 and (ip in NAT64 or ip in NAT64_LOCAL):   # IPv4 hidden inside IPv6
             raise BlockedURL("Links into your own network are blocked")
-        if not ip.is_global:
+        if not ip.is_global or ip.is_multicast or ip.is_reserved:
             raise BlockedURL("Links into your own network are blocked")
         ips.append(str(ip))
     return ips
