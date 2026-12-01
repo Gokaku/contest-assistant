@@ -209,3 +209,32 @@ def test_ignored_can_be_restored(page, app_url, site, workdir):
     t.get_by_role("button", name="Show again").click()
     page.get_by_role("tab", name="New").click()
     expect(page.get_by_test_id("ticket").filter(has_text="Toaster")).to_be_visible()
+
+
+def test_todays_round_offers_the_next_door(page, app_url, env):
+    db = sqlite3.connect(env["DB_PATH"])
+    ids = []
+    for n in (1, 2):
+        ids.append(db.execute(
+            "INSERT INTO giveaways(url,url_final,title,domain,status,score,active,ends,entered_at,last_entry_at,"
+            "entries,daily,advent,found_at) VALUES(?,?,?,'www.r.de','entered',85,'running','2099-12-24',1764000000,"
+            "1764000000,1,1,1,1)", (f"https://r.de/{n}", f"https://r.de/{n}", f"Round calendar {n}")).lastrowid)
+    db.commit()
+    page.goto(app_url)
+    t = page.get_by_test_id("ticket").filter(has_text="Round calendar 1").first
+    expect(t).to_contain_text("Advent: open today’s door")
+    page.evaluate(f"sessionStorage.setItem('ca-pending', JSON.stringify({{id:{ids[0]}, title:'x', at: Date.now()-60000}}))")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.locator("#askq")).to_have_text("Done for today with “Round calendar 1”?")
+    page.get_by_role("button", name="Yes, entered").click()
+    expect(page.locator("#askq")).to_contain_text("“Round calendar 2”")
+    expect(page.locator("#asknextlink")).to_have_attribute("href", re.compile(r"^https://r\.de/2"))
+    expect(page.get_by_role("button", name="Yes, entered")).to_be_hidden()
+    page.screenshot(path=SHOTS / "15_todays_round.png")
+    page.get_by_role("button", name="Stop for today").click()
+    expect(page.locator("#ask")).to_be_hidden()
+    entries = db.execute("SELECT entries FROM giveaways WHERE id=?", (ids[0],)).fetchone()[0]
+    db.execute(f"DELETE FROM giveaways WHERE id IN ({ids[0]},{ids[1]})")
+    db.commit()
+    db.close()
+    assert entries == 2

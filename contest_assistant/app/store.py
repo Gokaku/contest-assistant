@@ -110,6 +110,7 @@ MIGRATIONS = [
     ("entry_effort", "TEXT"),
     ("ignore_reason", "TEXT"),
     ("duplicate_of", "INTEGER"),
+    ("advent", "INTEGER NOT NULL DEFAULT 0"),   # advent calendar: a new door (and draw) every day
 ]
 
 _lock = threading.RLock()

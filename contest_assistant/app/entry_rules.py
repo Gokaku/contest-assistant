@@ -13,6 +13,7 @@ RISKY_DOMAIN = "Suspicious .gratis domain"
 NOT_CONFIRMED = "Could not verify an active giveaway and its entry requirements"
 INSTAGRAM_UNVERIFIED = "Instagram giveaway could not be verified"
 INSTAGRAM = "Enter manually on Instagram"
+NOT_ELIGIBLE = "Not open to residents of your country"
 
 PURCHASE_RE = re.compile(
     r"\b(kaufzwang|kaufpflicht|purchase required|proof of purchase)\b"
@@ -113,6 +114,51 @@ def established(url):
 
 def risky_domain(host):
     return (host or "").lower().rstrip(".").endswith(".gratis")
+
+
+# --- who may enter: "Teilnahmeberechtigt sind Personen mit Wohnsitz in Deutschland" -------------
+COUNTRIES = {
+    "de": re.compile(r"deutschland|germany|bundesrepublik", re.I),
+    "at": re.compile(r"österreich|oesterreich|austria", re.I),
+    "ch": re.compile(r"schweiz|switzerland", re.I),
+    "li": re.compile(r"liechtenstein", re.I),
+    "lu": re.compile(r"luxemburg|luxembourg", re.I),
+}
+COUNTRY_CODES = {"de": "de", "d": "de", "deu": "de", "at": "at", "a": "at", "aut": "at", "ch": "ch", "che": "ch",
+                 "li": "li", "lie": "li", "lu": "lu", "lux": "lu"}
+RESIDENCE = re.compile(r"\b(?:hauptwohnsitz|wohnsitz|gewöhnliche[mn]? aufenthalt|ständige[mn]? aufenthalt|wohnhaft|"
+                       r"residents?\s+of|resident\s+in|legal\s+residents?)\b(?P<rest>[^.;:!?]{0,160})", re.I)
+OPEN_WIDE = re.compile(r"\beu\b|europäischen union|european union|\bewr\b|\beuropa\b|\beurope\b|weltweit|worldwide", re.I)
+EXCLUSION = re.compile(r"ausgeschlossen|nicht\s+(?:teilnahme|berechtigt|zugelassen)|außerhalb|ausserhalb|excluded|"
+                       r"not\s+eligible|outside", re.I)
+DACH = re.compile(r"\bdach\b|d-a-ch", re.I)
+
+
+def eligible_countries(texts):
+    """Countries named as the place of residence entrants need, or None if the rules don't restrict it."""
+    found = set()
+    for text in texts:
+        for m in RESIDENCE.finditer(text or ""):
+            rest = m["rest"]
+            if EXCLUSION.search(rest):
+                continue        # "… mit Wohnsitz außerhalb …" / "… sind ausgeschlossen" names who may NOT enter
+            if OPEN_WIDE.search(rest):
+                return None
+            if DACH.search(rest):
+                found |= {"de", "at", "ch"}
+            found |= {code for code, rx in COUNTRIES.items() if rx.search(rest)}
+    return found or None
+
+
+def home_country(cfg):
+    """The country from your profile; a five-digit postal code means Germany."""
+    value = str(cfg.get("country") or "").strip()
+    code = COUNTRY_CODES.get(value.lower().strip("."))
+    if not code:
+        code = next((c for c, rx in COUNTRIES.items() if rx.fullmatch(value) or rx.search(value)), None) if value else None
+    if not code and re.fullmatch(r"\d{5}", str(cfg.get("postal_code") or "").strip()):
+        code = "de"
+    return code
 
 
 def form_requirements(content):

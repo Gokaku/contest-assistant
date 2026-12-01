@@ -57,8 +57,9 @@ function chips(g){
   if(g.daily){
     const today_ = g.last_entry_at && new Date(g.last_entry_at*1000).toDateString() === new Date().toDateString();
     out.push(g.status === 'entered' && !isEnded(g)
-      ? (today_ ? '<li class="chip">✓ Done for today</li>' : '<li class="chip go">Daily: enter again today</li>')
-      : '<li class="chip">Daily giveaway</li>');
+      ? (today_ ? '<li class="chip">✓ Done for today</li>'
+         : `<li class="chip go">${g.advent ? 'Advent: open today’s door' : 'Daily: enter again today'}</li>`)
+      : `<li class="chip">${g.advent ? 'Advent calendar, a new door every day' : 'Daily giveaway'}</li>`);
   }
   if(g.status === 'ignored') out.push('<li class="chip">You ignored this</li>');
   const category = g.prize_kind || g.category;
@@ -206,7 +207,7 @@ async function showGiveaways(status, version=renderVersion){
     status === 'new' ? detailsPanel() : Promise.resolve('')]);
   let top = '';
   if(daily.length) top += `<h2 class="section-h">Enter again today</h2>
-      <p class="section-p">These giveaways take one entry per day. Enter, then tap Done for today.</p>
+      <p class="section-p">These giveaways and advent calendars take one entry per day. Open one and enter. When you come back, the add-on asks and offers the next one.</p>
       ${daily.map(g => ticket(g, true)).join('')}<h2 class="section-h">New giveaways</h2>`;
   if(status === 'new') top += details + `<div class="panel">
       <h2>Check a link yourself</h2>
@@ -475,7 +476,7 @@ async function loadBuiltin(){
   const list = $('#builtin');
   const r = await api('sources');
   if(!list?.isConnected || tab !== 'setup') return;
-  $('#builtin').innerHTML = r.builtin.map(s => `<li><span><b>${esc(s.label)}</b><br><small class="src">${esc(s.note)}</small>${sourceMetrics(s.metrics)}</span>
+  $('#builtin').innerHTML = r.builtin.map(s => `<li><span><b>${esc(s.label)}</b><br><small class="src">${esc(s.note)}${s.season ? ' · searched in November and December only' : ''}</small>${sourceMetrics(s.metrics)}</span>
     <label class="tick"><input type="checkbox" data-src="${esc(s.key)}" ${s.on && r.builtin_enabled ? 'checked' : ''} ${r.builtin_enabled ? '' : 'disabled'}> On</label></li>`).join('')
     + (r.builtin_enabled ? '' : '<li><span>Built-in sources are switched off in the Configuration tab (builtin_sources).</span></li>');
   $('#builtin').onchange = async e => {
@@ -503,15 +504,35 @@ async function askIfEntered(){
   if(!p || Date.now() - p.at < 8000) return;
   sessionStorage.removeItem('ca-pending');
   const g = await api('giveaways/' + p.id);
-  if(!g || g.status !== 'new') { render(); stats(); return; }   // script or mail already marked it
-  $('#askq').textContent = `Did you enter “${g.title}”?`;
-  $('#ask').style.display = 'block';
+  const dailyDue = g && g.status === 'entered' && g.daily && !isEnded(g) && !doneToday(g);
+  if(!g || (g.status !== 'new' && !dailyDue)) { render(); stats(); return round(); }   // script or mail already marked it
+  $('#askq').textContent = dailyDue ? `Done for today with “${g.title}”?` : `Did you enter “${g.title}”?`;
+  showAsk(true);
   $('#askyes').onclick = async () => {
-    $('#ask').style.display = 'none';
-    await api(`giveaways/${g.id}/status`, {method:'POST', body:JSON.stringify({status:'entered'})});
-    toast('Marked as entered'); render(); stats();
+    if(dailyDue) await api(`giveaways/${g.id}/entered-today`, {method:'POST'});
+    else await api(`giveaways/${g.id}/status`, {method:'POST', body:JSON.stringify({status:'entered'})});
+    toast(dailyDue ? 'Done for today' : 'Marked as entered'); render(); stats();
+    if(dailyDue) return round(); else hideAsk();
   };
-  $('#askno').onclick = () => { $('#ask').style.display = 'none'; };
+  $('#askno').onclick = hideAsk;
+}
+function doneToday(g){ return g.last_entry_at && new Date(g.last_entry_at*1000).toDateString() === new Date().toDateString(); }
+function showAsk(question){
+  $('#askyes').parentElement.hidden = !question; $('#asknext').hidden = question;
+  $('#ask').style.display = 'block';
+}
+function hideAsk(){ $('#ask').style.display = 'none'; }
+// Today's round: after a daily giveaway or advent door, offer the next one that's due today.
+async function round(){
+  const due = (await api('daily')) || [];
+  if(!due.length){ return hideAsk(); }
+  const next = due[0];
+  $('#askq').textContent = `Next today (${due.length} left): “${next.title}”`;
+  const link = $('#asknextlink');
+  link.href = openHref(next);
+  link.onclick = () => { remember(next.id, next.title); hideAsk(); };
+  $('#askstop').onclick = hideAsk;
+  showAsk(false);
 }
 document.addEventListener('visibilitychange', askIfEntered);
 window.addEventListener('focus', askIfEntered);

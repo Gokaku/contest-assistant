@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.0
+
+- **Advent calendars:** recognised as daily giveaways with a new door every day. Publisher calendars that load their doors in the browser (t-online, HÖRZU, netzwelt, essen & trinken and others) now reach the New list when the organizer has an imprint and privacy policy, uses HTTPS and shows no red flags. Calendars without a closing date are assumed to end on 24 December.
+- **“Adventskalender gewinnen” is no longer a daily giveaway:** a calendar as the prize is a one-off entry, so it no longer creates daily reminders. Tickets on the New list are checked again with the new rules.
+- **Seasonal sources:** Adventskalender-Gewinnspiele.de and Gewinnspielbob's advent feed, searched in November and December only. The ALTERNATE advent page is seasonal now too.
+- **Today's round:** after you open a daily giveaway or an advent door and come back, the add-on asks “Done for today?” and offers the next one that's due. “Done for today” counts once per day.
+- **Country check:** giveaways only open to residents of another country go to Filtered out.
+- **Cleaner directory results:** paid placements and lead-generation networks are skipped, affiliate links go straight to the organizer, and directory pages whose heading sits in a small intro box are read completely.
+
 ## 1.6.8
 
 - Prioritize tangible prizes such as appliances, bikes, tools and outdoor gear alongside hardware. Set preferences for specific prize types and see the organizer's stated value when it can be identified.

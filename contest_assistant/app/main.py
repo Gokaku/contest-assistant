@@ -254,7 +254,9 @@ def set_status(gid):
 
 @app.post("/api/giveaways/<int:gid>/entered-today")
 def entered_today(gid):
-    store.x("UPDATE giveaways SET last_entry_at=?, entries=entries+1 WHERE id=?", (time.time(), gid))
+    # one entry per day: tapping twice (or the script and you both reporting) still counts once
+    store.mark_entered(gid)
+    notify.update_sensors()
     return jsonify({"ok": True})
 
 
