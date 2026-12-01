@@ -14,6 +14,8 @@ NOT_CONFIRMED = "Could not verify an active giveaway and its entry requirements"
 INSTAGRAM_UNVERIFIED = "Instagram giveaway could not be verified"
 INSTAGRAM = "Enter manually on Instagram"
 NOT_ELIGIBLE = "Not open to residents of your country"
+FOREIGN_SITE = "Organizer site abroad – check whether you may enter"
+SITE_COUNTRIES = {"de": "de", "at": "at", "ch": "ch", "li": "li", "lu": "lu"}
 NO_AUTOFILL = "No rules found on the page – auto-fill stays off, check the rules yourself"
 
 PURCHASE_RE = re.compile(
@@ -88,11 +90,13 @@ ENTRY_STEPS = re.compile(
 SOCIAL_STEPS = re.compile(r"kommentier|\bkommentar|\bcomment|\blike\b|\bliken\b|\bfolge\b|\bfolgen\b|\bfollow\b|markiere", re.I)
 ENTRY_ACTIONS = {
     "account": ("Account or sign-in required", re.compile(
-        r"registrier(?:e|en) (?:dich|sie sich)|konto (?:erstellen|anlegen)|(?:logg(?:e|en)|meld(?:e|en)) "
-        r"(?:dich|sie sich) (?:ein|an)|sign in to enter|create an account to enter", re.I)),
+        r"registrier(?:e|en)? (?:dich|sie sich)|konto (?:erstellen|anlegen)|(?:logg(?:e|en)|meld(?:e|en)) "
+        r"(?:dich|sie sich) (?:[\w-]+ ){0,5}?(?:ein|an)\b|mit (?:deiner |ihrer )?e-mail-adresse (?:\w+ ){0,2}?registrier"
+        r"|sign in to enter|create an account to enter", re.I)),
     "newsletter": ("Newsletter sign-up required", re.compile(
         r"newsletter\s+(?:abonnieren|anmelden)|(?:abonniere|subscribe to).{0,35}newsletter|newsletter[- ]anmeldung "
-        r"(?:ist )?erforderlich", re.I)),
+        r"(?:ist )?erforderlich|teilnahme (?:[\w,.-]+\s+){0,10}?(?:abonnement|bezug) des (?:e-mail-)?newsletters"
+        r"|mit der teilnahme .{0,80}(?:marketing-e-mails|newsletter)", re.I)),
     "quiz": ("Question or quiz", re.compile(
         r"beantworte.{0,30}(?:frage|quiz)|gewinnspielfrage|answer the question", re.I)),
 }
@@ -131,7 +135,8 @@ _RESIDENCE = (r"(?:hauptwohnsitz|wohnsitz|gewöhnliche[mn]?\s+aufenthalt|ständi
               r"residents?\s+of|resident\s+in|legal\s+residents?|living\s+in)")
 # Only sentences about who may enter count – "Wir speichern Name und Wohnsitz in Deutschland" (privacy text) doesn't.
 ELIGIBILITY = re.compile(
-    r"\b(?P<lead>teilnahmeberechtigt|teilnehmen\s+(?:dürfen|können)|teilnahme\s+(?:ist\s+)?(?:nur|ausschließlich)"
+    r"\b(?P<lead>teilnahmeberechtigt|(?:teilnehmen|mitmachen|mitspielen)\s+(?:dürfen|können|darf|kann)"
+    r"|teilnahme\s+(?:ist\s+)?(?:nur|ausschließlich)"
     r"|berechtigt\s+sind|open\s+to|eligible|entrants\s+must)\b(?P<between>[^.;:!?]{0,120}?)\b" + _RESIDENCE +
     r"\b(?P<rest>[^.;:!?]{0,160})", re.I)
 OPEN_WIDE = re.compile(r"\beu\b|europäischen union|european union|\bewr\b|\beuropa\b|\beurope\b|weltweit|worldwide", re.I)

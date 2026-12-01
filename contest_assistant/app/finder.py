@@ -725,6 +725,10 @@ def _classification(analysis, title, cfg, manual):
     home = rules.home_country(cfg)
     if home and analysis.get("countries") and home not in analysis["countries"] and rules.NOT_ELIGIBLE not in flags:
         flags.append(rules.NOT_ELIGIBLE)
+    site = rules.SITE_COUNTRIES.get((analysis.get("domain") or "").rstrip(".").rsplit(".", 1)[-1].lower())
+    if home and site and site != home and not analysis.get("countries") and rules.FOREIGN_SITE not in flags:
+        # e.g. a .ch calendar with prizes in CHF: often only for residents there, but the rules didn't say
+        flags.append(rules.FOREIGN_SITE)
     if blocked:
         flags.append("Blocked word: " + ", ".join(blocked))
     if disliked:
@@ -918,8 +922,8 @@ def apply_eligibility(cfg):
     changed = 0
     with store.transaction() as conn:
         rows = [store._row(r) for r in conn.execute(
-            "SELECT id,status,score,active,flags,countries FROM giveaways WHERE status IN ('new','filtered') "
-            "AND duplicate_of IS NULL AND (countries IS NOT NULL OR flags LIKE ?)", (f"%{rules.NOT_ELIGIBLE}%",))]
+            "SELECT id,status,score,active,flags,countries,domain FROM giveaways WHERE status IN ('new','filtered') "
+            "AND duplicate_of IS NULL")]
         for g in rows:
             try:
                 countries = json.loads(g["countries"] or "null") or []
@@ -927,9 +931,15 @@ def apply_eligibility(cfg):
                 countries = []
             had = rules.NOT_ELIGIBLE in g["flags"]
             should = bool(home and countries and home not in countries)
+            site = rules.SITE_COUNTRIES.get((g["domain"] or "").rstrip(".").rsplit(".", 1)[-1].lower())
+            abroad = bool(home and site and site != home and not countries)
+            flags = [f for f in g["flags"] if f not in (rules.NOT_ELIGIBLE, rules.FOREIGN_SITE)]
+            flags += ([rules.NOT_ELIGIBLE] if should else []) + ([rules.FOREIGN_SITE] if abroad else [])
             if had == should:
+                if flags != g["flags"]:
+                    conn.execute("UPDATE giveaways SET flags=? WHERE id=?", (json.dumps(flags, ensure_ascii=False), g["id"]))
+                    changed += 1
                 continue
-            flags = [f for f in g["flags"] if f != rules.NOT_ELIGIBLE] + ([rules.NOT_ELIGIBLE] if should else [])
             status = g["status"]
             if should and status == "new":
                 status = "filtered"

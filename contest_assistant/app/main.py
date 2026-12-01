@@ -167,7 +167,7 @@ def fonts(name):
 
 def _new_giveaways(likes, dislikes, sort="recommended"):
     options = store.q("SELECT id,title,category,prize_kind,advertised_value,entry_effort,ends,prizes,score,good,"
-                      "daily,advent,found_at FROM giveaways WHERE status='new' AND duplicate_of IS NULL")
+                      "daily,advent,found_at,flags FROM giveaways WHERE status='new' AND duplicate_of IS NULL")
     learned = store.learned_preferences()
     for g in options:
         g["interest"] = prizes.preference(g["category"], g["prize_kind"], likes, dislikes) > 0

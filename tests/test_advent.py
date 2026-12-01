@@ -364,3 +364,42 @@ def test_ad_filter_keeps_real_offers(fin):
       <li><a href="https://shop.de/gewinnspiel">Shop Gewinnspiel</a></li></ul></body></html>"""
     links = [link for link, _, _ in finder.listing_links(html, "https://dir.de/")]
     assert links == ["https://shop.de/aktion", "https://www.amazon.de/gewinnspiel", "https://shop.de/gewinnspiel"]
+
+
+@pytest.mark.parametrize("text,countries", [
+    ("Mitmachen kann jeder ab 18 Jahren mit Wohnsitz in Deutschland.", {"de"}),
+    ("Teilnehmen darf, wer seinen Wohnsitz in Österreich hat.", {"at"}),
+])
+def test_more_eligibility_wording(fin, text, countries):
+    import entry_rules
+    assert entry_rules.eligible_countries([text]) == countries
+
+
+@pytest.mark.parametrize("text,effort", [
+    ("Die Teilnahme erfolgt über die Eingabe der E-Mail-Adresse, wodurch ein kostenfreies Abonnement des "
+     "E-Mail-Newsletters zustande kommt.", "newsletter"),
+    ("Mit der Teilnahme am Gewinnspiel erklären sich Teilnehmende mit dem Erhalt folgender Marketing-E-Mails "
+     "einverstanden.", "newsletter"),
+    ("Registrier dich schon heute per E-Mail.", "account"),
+    ("Schon jetzt einmalig mit E-Mail-Adresse registrieren.", "account"),
+    ("Melde dich kostenlos mit deiner E-Mail Adresse an.", "account"),
+])
+def test_entry_effort_wording(fin, text, effort):
+    import entry_rules
+    _, found = entry_rules.entry_evidence([("https://x.de/", text)])
+    assert found == effort
+
+
+def test_site_abroad_is_flagged_and_ranked_lower(fin):
+    finder, _ = fin
+    import entry_rules
+    import prizes
+    a = dict(finder._result("https://spiele.20min.ch/adventskalender/"), confirmed=True, active="running", score=80)
+    _, _, flags = finder._classification(a, "20 Minuten Adventskalender", {"country": "Deutschland"}, False)
+    assert entry_rules.FOREIGN_SITE in flags
+    _, _, flags = finder._classification(dict(a, countries=["ch", "de"]), "x", {"country": "Deutschland"}, False)
+    assert entry_rules.FOREIGN_SITE not in flags              # the rules say who may enter
+    _, _, flags = finder._classification(a, "x", {"country": "Schweiz"}, False)
+    assert entry_rules.FOREIGN_SITE not in flags
+    base = {"category": "tech", "score": 80, "entry_effort": "form"}
+    assert prizes.recommendation({**base, "flags": [entry_rules.FOREIGN_SITE]})[0] < prizes.recommendation(base)[0]

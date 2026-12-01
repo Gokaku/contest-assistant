@@ -93,7 +93,7 @@ def priority(category, kind, value=None, effort=None, learned=None):
 
 # --- recommendation: good, big and likely prizes first ------------------------------------------
 EFFORT_POINTS = {"form": 3, None: 0, "quiz": -3, "account": -6, "newsletter": -8, "instagram": -8}
-from entry_rules import OFFICIAL as OFFICIAL_LABEL  # noqa: E402
+from entry_rules import FOREIGN_SITE, OFFICIAL as OFFICIAL_LABEL  # noqa: E402
 SORTS = ("recommended", "ending", "value", "newest")
 
 
@@ -134,6 +134,8 @@ def recommendation(g, likes=(), dislikes=(), learned=None, today=None):
     if OFFICIAL_LABEL in (g.get("good") or []):
         points += 5
         reasons.append("Established retailer")
+    if FOREIGN_SITE in (g.get("flags") or []):
+        points -= 20
     ends = g.get("ends")
     if ends:
         try:
