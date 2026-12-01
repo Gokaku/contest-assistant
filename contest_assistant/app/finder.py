@@ -177,7 +177,8 @@ CTA_RE = re.compile(
 )
 # Sites that only list giveaways from others (or make you register with them). If the add-on doesn't get from
 # there to the organizer's own page, you can't enter – those entries go to "Filtered out".
-DIRECTORIES = {"mitspiel.com", "supergewinne.de", "gewinnspielverzeichnis.de", "mydealz.de", "gewinnspielbob.de"}
+DIRECTORIES = {"mitspiel.com", "supergewinne.de", "gewinnspielverzeichnis.de", "mydealz.de", "gewinnspielbob.de",
+               "adventskalender-gewinnspiele.de", "gewinnspiele-markt.de"}
 DIRECTORY_FLAG = "Directory site – you can't enter here (no link to the organizer found)"
 SOCIAL = {"facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "youtube.com", "google.com",
           "whatsapp.com", "pinterest.com", "linkedin.com", "t.me", "apple.com"}

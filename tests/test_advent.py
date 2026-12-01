@@ -208,3 +208,10 @@ def test_entered_today_counts_once_per_day(app_url, env):
     con.commit()
     assert entries == 2
     assert json.loads(requests.get(f"{app_url}api/daily", timeout=10).text) is not None
+
+
+def test_advent_directory_is_never_an_entry_page(fin):
+    finder, _ = fin
+    assert "adventskalender-gewinnspiele.de" in finder.DIRECTORIES
+    res = inspect(finder, ADVENT_PAGE, url="https://www.adventskalender-gewinnspiele.de/kalender/x.html")
+    assert not res["confirmed"] and finder.DIRECTORY_FLAG in res["flags"]

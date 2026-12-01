@@ -7,6 +7,7 @@
 - **Seasonal sources:** Adventskalender-Gewinnspiele.de and Gewinnspielbob's advent feed, searched in November and December only. The ALTERNATE advent page is seasonal now too.
 - **Today's round:** after you open a daily giveaway or an advent door and come back, the add-on asks “Done for today?” and offers the next one that's due. “Done for today” counts once per day.
 - **Country check:** giveaways only open to residents of another country go to Filtered out.
+- **Directory pages are never entry pages:** the new advent directory is treated like the other directories, so auto-fill never fills a form on its own pages.
 - **Cleaner directory results:** paid placements and lead-generation networks are skipped, affiliate links go straight to the organizer, and directory pages whose heading sits in a small intro box are read completely.
 
 ## 1.6.8
